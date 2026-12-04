@@ -16,7 +16,7 @@ Home Assistant OS amd64에서 등록한 LAN 장비의 웹 관리 페이지를 �
 ## 개발
 
 ```sh
-docker buildx build --load --platform linux/amd64 -t ha-network-manager:0.1.0 network_manager
+docker buildx build --load --platform linux/amd64 -t ha-network-manager:dev network_manager
 python -m pip install 'aiohttp>=3.11,<4' pyyaml
 python -m unittest discover -s tests -v
 ```

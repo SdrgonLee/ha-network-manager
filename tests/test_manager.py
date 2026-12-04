@@ -32,7 +32,8 @@ ADMIN_HEADERS = CIMultiDict({
 class ConfigTests(unittest.TestCase):
     def test_manifest_and_empty_defaults(self):
         config = yaml.safe_load((ROOT / "network_manager" / "config.yaml").read_text(encoding="utf-8"))
-        self.assertEqual(config["version"], "0.1.0")
+        dockerfile = (ROOT / "network_manager" / "Dockerfile").read_text(encoding="utf-8")
+        self.assertIn(f'io.hass.version="{config["version"]}"', dockerfile)
         self.assertEqual(config["arch"], ["amd64"])
         self.assertTrue(config["ingress"] and config["panel_admin"] and config["apparmor"])
         self.assertEqual(config["ports"], {})

@@ -1,4 +1,4 @@
-# HA Network Manager 0.1.0
+# HA Network Manager
 
 ## 장비 등록
 

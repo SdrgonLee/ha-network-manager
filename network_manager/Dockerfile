@@ -1,5 +1,3 @@
-ARG BUILD_FROM=debian:trixie-slim
-
 FROM debian:trixie-slim AS build
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl gcc libc6-dev
 COPY app/netns.c /src/netns.c
@@ -9,12 +7,12 @@ RUN curl --fail --silent --show-error --location https://registry.npmjs.org/@mdi
     && mkdir /mdi \
     && tar -xzf /mdi.tgz -C /mdi --strip-components=1 package/css/materialdesignicons.min.css package/fonts/materialdesignicons-webfont.woff2 package/LICENSE
 
-FROM ${BUILD_FROM}
+FROM debian:trixie-slim
 LABEL io.hass.name="HA Network Manager" \
       io.hass.description="Open registered LAN management pages from Home Assistant Ingress" \
       io.hass.type="app" \
       io.hass.arch="amd64" \
-      io.hass.version="0.1.0" \
+      io.hass.version="0.1.1" \
       org.opencontainers.image.licenses="MIT"
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates chromium fonts-liberation fonts-noto-cjk \
