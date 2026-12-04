@@ -1,6 +1,9 @@
 import asyncio
 from ipaddress import ip_address
 from pathlib import Path
+import shutil
+import ssl
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -105,6 +108,15 @@ class IngressTests(unittest.IsolatedAsyncioTestCase):
 
 
 class SocksTests(unittest.IsolatedAsyncioTestCase):
+    async def connect_through_proxy(self, proxy_port, host, target_port):
+        reader, writer = await asyncio.open_connection("127.0.0.1", proxy_port)
+        writer.write(b"\x05\x01\x00")
+        await writer.drain()
+        self.assertEqual(await reader.readexactly(2), b"\x05\x00")
+        writer.write(b"\x05\x01\x00\x03" + bytes([len(host)]) + host + target_port.to_bytes(2, "big"))
+        await writer.drain()
+        return reader, writer, (await reader.readexactly(10))[1]
+
     async def test_only_the_exact_device_can_receive_streams(self):
         headers_received = []
 
@@ -129,13 +141,8 @@ class SocksTests(unittest.IsolatedAsyncioTestCase):
                     (b"127.0.0.1", port ^ 1, 2),
                     (b"127.0.0.1", port, 0),
                 ):
-                    reader, writer = await asyncio.open_connection("127.0.0.1", proxy_port)
-                    writer.write(b"\x05\x01\x00")
-                    await writer.drain()
-                    self.assertEqual(await reader.readexactly(2), b"\x05\x00")
-                    writer.write(b"\x05\x01\x00\x03" + bytes([len(host)]) + host + proxy_target.to_bytes(2, "big"))
-                    await writer.drain()
-                    self.assertEqual((await reader.readexactly(10))[1], expected)
+                    reader, writer, code = await self.connect_through_proxy(proxy_port, host, proxy_target)
+                    self.assertEqual(code, expected)
                     if expected == 0:
                         writer.write(b"GET /fixture HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")
                         await writer.drain()
@@ -143,6 +150,48 @@ class SocksTests(unittest.IsolatedAsyncioTestCase):
                     writer.close()
                     await writer.wait_closed()
                 self.assertEqual(headers_received, [b"GET /fixture HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n"])
+
+    @unittest.skipUnless(shutil.which("openssl"), "openssl is required for the disposable TLS certificate")
+    async def test_socks_leaves_tls_verification_to_the_client(self):
+        async def mock_https(reader, writer):
+            await reader.readuntil(b"\r\n\r\n")
+            writer.write(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nOK")
+            await writer.drain()
+            writer.close()
+
+        with tempfile.TemporaryDirectory() as directory:
+            cert, key = (str(Path(directory) / name) for name in ("cert.pem", "key.pem"))
+            subprocess.run([
+                "openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
+                "-subj", "/CN=localhost", "-addext", "subjectAltName=DNS:localhost",
+                "-out", cert, "-keyout", key,
+            ], check=True, capture_output=True)
+            server_context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            server_context.load_cert_chain(cert, key)
+            async with await asyncio.start_server(mock_https, "127.0.0.1", 0, ssl=server_context) as target:
+                port = target.sockets[0].getsockname()[1]
+                device = Device("Mock TLS", "https://127.0.0.1", ip_address("127.0.0.1"), port, "mdi:lan", True)
+
+                async def broker(reader, writer):
+                    await proxy_connection(reader, writer, device)
+
+                async with await asyncio.start_server(broker, "127.0.0.1", 0) as proxy:
+                    proxy_port = proxy.sockets[0].getsockname()[1]
+                    _, writer, code = await self.connect_through_proxy(proxy_port, b"127.0.0.1", port)
+                    self.assertEqual(code, 0)
+                    with self.assertRaises(ssl.SSLCertVerificationError):
+                        await writer.start_tls(ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT), server_hostname="localhost")
+                    writer.close()
+
+                    reader, writer, code = await self.connect_through_proxy(proxy_port, b"127.0.0.1", port)
+                    self.assertEqual(code, 0)
+                    trusted = ssl.create_default_context(cafile=cert)
+                    await writer.start_tls(trusted, server_hostname="localhost")
+                    writer.write(b"GET /fixture HTTP/1.1\r\nHost: localhost\r\n\r\n")
+                    await writer.drain()
+                    self.assertTrue((await reader.read()).endswith(b"OK"))
+                    writer.close()
+                    await writer.wait_closed()
 
 
 if __name__ == "__main__":
