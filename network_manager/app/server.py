@@ -6,6 +6,7 @@ import json
 import logging
 import os
 from pathlib import Path
+import re
 import secrets
 import shutil
 import signal
@@ -62,10 +63,11 @@ async def static_ui(request):
 
 
 class Session:
-    def __init__(self, owner, device, device_id):
+    def __init__(self, owner, device, device_id, languages=""):
         self.owner = owner
         self.device = device
         self.device_id = device_id
+        self.languages = languages
         self.token = secrets.token_urlsafe(32)
         self.activity = time.monotonic()
         self.directory = Path(tempfile.mkdtemp(prefix="hanm-", dir="/tmp"))
@@ -95,7 +97,7 @@ class Session:
         self.process = await asyncio.create_subprocess_exec(
             "/usr/local/bin/browser-netns", "/usr/bin/tini", "--",
             "/usr/bin/python3", str(APP_DIR / "desktop.py"), str(self.directory),
-            self.device.url, str(self.device.verify_ssl).lower(),
+            self.device.url, str(self.device.verify_ssl).lower(), self.languages,
             user=BROWSER_UID, group=BROWSER_UID, extra_groups=(),
             start_new_session=True, cwd=self.directory,
             env={
@@ -170,10 +172,17 @@ class NetworkManager:
         except (KeyError, TypeError, ValueError):
             raise web.HTTPBadRequest() from None
 
+        languages = body.get("languages")
+        accept_languages = ",".join(
+            tag for tag in languages[:8]
+            if isinstance(tag, str) and len(tag) <= 64
+            and re.fullmatch(r"[a-zA-Z]{2,8}(?:-[a-zA-Z0-9]{1,8})*", tag)
+        ) if isinstance(languages, list) else ""
+
         async with self.lock:
             if self.session:
                 raise web.HTTPConflict()
-            session = Session(request[OWNER], self.devices[device_id], device_id)
+            session = Session(request[OWNER], self.devices[device_id], device_id, accept_languages)
             try:
                 await session.start()
             except (OSError, RuntimeError) as error:

@@ -1,5 +1,6 @@
 """Run the desktop and its loopback relay inside the browser namespace."""
 
+import json
 import os
 from pathlib import Path
 import secrets
@@ -18,8 +19,13 @@ def launch(name: str, command: list[str], *, stderr=subprocess.DEVNULL):
         raise SystemExit(f"{name} launch failed (errno {error.errno}): {error.strerror}") from None
 
 
-def main(directory: Path, url: str, verify_ssl: bool) -> int:
+def main(directory: Path, url: str, verify_ssl: bool, languages: str) -> int:
     os.umask(0o077)
+    profile = directory / "profile"
+    if languages:
+        preferences = profile / "Default" / "Preferences"
+        preferences.parent.mkdir(parents=True)
+        preferences.write_text(json.dumps({"intl": {"accept_languages": languages}}), encoding="utf-8")
     os.environ.update({
         "DISPLAY": f":{DISPLAY_NUMBER}",
         "XAUTHORITY": str(directory / "Xauthority"),
@@ -64,7 +70,7 @@ def main(directory: Path, url: str, verify_ssl: bool) -> int:
         "--disable-extensions", "--disable-gpu", "--no-first-run", "--no-default-browser-check",
         "--ozone-platform=x11", "--password-store=basic", "--kiosk",
         "--proxy-server=socks5://127.0.0.1:1080", "--proxy-bypass-list=<-loopback>",
-        f"--user-data-dir={directory / 'profile'}",
+        f"--user-data-dir={profile}",
     ]
     if not verify_ssl:
         command.append("--ignore-certificate-errors")
@@ -82,4 +88,4 @@ def main(directory: Path, url: str, verify_ssl: bool) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main(Path(sys.argv[1]), sys.argv[2], sys.argv[3] == "true"))
+    sys.exit(main(Path(sys.argv[1]), sys.argv[2], sys.argv[3] == "true", sys.argv[4]))

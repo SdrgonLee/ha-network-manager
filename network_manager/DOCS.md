@@ -28,7 +28,17 @@ devices:
 
 HA 관리자 계정으로 로그인해 **웹 UI 열기**를 선택합니다. 장비 로그인은 원격 화면에서 직접 진행합니다. 터치 기기의 키보드 버튼은 원격 화면으로 입력을 전달합니다. 장비 목록 버튼을 선택하면 현재 세션을 닫습니다.
 
+새 세션은 접속 기기의 브라우저 언어 우선순위를 사용합니다. 언어를 바꿨다면 장비 목록으로 돌아간 뒤 다시 접속합니다. 터치를 주 입력으로 쓰는 기기에서는 원격 커서를 숨깁니다.
+
 한 번에 한 세션을 실행합니다. 10분간 입력이 없으면 화면, Chromium, 네트워크 중계, 메모리 파일시스템의 브라우저 프로필을 정리합니다. 새 세션의 쿠키와 프로필은 새로 만듭니다. 화면 연결은 최대 2분마다 Ingress를 통해 다시 연결되며 그 시점에 권한을 다시 확인합니다. 이미 연결된 사용자 권한의 변경은 재연결 시점과 Supervisor의 권한 갱신 여부에 따라 반영됩니다.
+
+## 접속 방식
+
+등록한 장비는 Browser Mode에서 열립니다. 기존 구성 형식을 사용합니다. 장비의 입력 필드를 선택한 뒤 앱의 키보드 버튼으로 모바일 키보드를 엽니다.
+
+Proxy Mode 검토에 참고한 `ha-local-web-ui`는 MIT 라이선스의 HA Core 통합입니다. HA WebSocket에서 세션을 발급하고, Opaque Origin 프레임에서 URL 재작성과 네트워크 요청 중계를 적용합니다. 이 App의 사용자 확인은 Supervisor Ingress를 거치며 장비 스크립트의 직접 네트워크 연결까지 차단해야 합니다. [참고 프로젝트 라이선스](https://github.com/ashald/ha-local-web-ui/blob/main/LICENSE) · [세션 발급](https://github.com/ashald/ha-local-web-ui/blob/main/custom_components/local_web_ui/websocket.py#L122) · [요청 재작성](https://github.com/ashald/ha-local-web-ui/blob/main/custom_components/local_web_ui/inject.js#L32)
+
+로컬 Chrome 모의 페이지에서 Opaque Origin과 CSP를 적용하자 부모 DOM 접근, 직접 Fetch, 지정된 프레임 경로 밖으로의 탐색이 차단됐습니다. WebRTC 트래픽은 미등록 UDP 포트에 도달했고, 테스트한 브라우저는 CSP의 `webrtc 'block'` 지시문을 인식하지 못했습니다. 이 결과에 따라 Proxy Mode는 보류합니다. [CSP Level 3 WebRTC 통합 초안](https://w3c.github.io/webappsec-csp/#webrtc-integration)
 
 ## 보안 경계
 

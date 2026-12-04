@@ -72,6 +72,11 @@ button:disabled { opacity: .55; cursor: wait; }
   touch-action: none;
 }
 #screen > div { flex: 1; min-width: 0; min-height: 0; }
+@media (hover: none) and (pointer: coarse) {
+  #screen canvas { cursor: none !important; }
+  /* noVNC appends its fallback cursor canvas directly to the body. */
+  body > canvas { visibility: hidden !important; }
+}
 #keyboard-panel { flex-wrap: wrap; margin-top: 8px; }
 #typing { min-width: 0; flex: 1; }
 #viewer:fullscreen, #viewer.expanded {

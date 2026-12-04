@@ -2,6 +2,8 @@
 
 Home Assistant OS amd64에서 등록한 LAN 장비의 웹 관리 페이지를 여는 App입니다. App 내부의 Chromium이 장비 웹페이지를 처리하고 Home Assistant Ingress는 원격 화면과 입력을 전달합니다.
 
+Browser Mode는 접속 기기의 브라우저 언어를 장비 페이지에 전달합니다. 클라이언트에서 장비 페이지를 직접 실행하는 Proxy Mode는 네트워크 격리 요건을 충족할 때까지 보류합니다. [격리 검토 결과](network_manager/DOCS.md#접속-방식)
+
 ## 설치
 
 1. Home Assistant OS와 Supervisor를 최신 버전으로 업데이트합니다. Supervisor 2026.11.0 이상과 AppArmor가 필요합니다.

@@ -151,7 +151,7 @@ async function start(device, button) {
   showStatus("starting");
   try {
     const RFB = await loadRemoteViewer();
-    const response = await request("session", "POST", { device: device.id });
+    const response = await request("session", "POST", { device: device.id, languages: navigator.languages });
     if (!response.ok) {
       showStatus(response.status === 409 ? "busy" : "unavailable");
       return;

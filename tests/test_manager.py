@@ -7,7 +7,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from unittest.mock import AsyncMock, Mock, call, patch
+from unittest.mock import AsyncMock, MagicMock, Mock, call, patch
 
 from aiohttp import web
 from aiohttp.test_utils import TestClient, TestServer, make_mocked_request
@@ -109,6 +109,27 @@ class IngressTests(unittest.IsolatedAsyncioTestCase):
 
 
 class SessionTests(unittest.IsolatedAsyncioTestCase):
+    async def test_session_start_accepts_optional_browser_languages(self):
+        device = Mock()
+        for body, expected in (
+            ({"device": 0}, ""),
+            ({"device": 0, "languages": "ko-KR"}, ""),
+            ({"device": 0, "languages": ["ko-KR", None, "en,ko", "en-US\n", "fr-CA"]}, "ko-KR,fr-CA"),
+        ):
+            with self.subTest(body=body):
+                manager = NetworkManager((device,), False)
+                manager.monitor = AsyncMock()
+                request = MagicMock(json=AsyncMock(return_value=body))
+                request.__getitem__.return_value = OWNER_ID
+                with patch("server.Session") as create_session:
+                    session = create_session.return_value
+                    session.start = AsyncMock()
+                    session.token = "local-test-token"
+                    response = await manager.start(request)
+                    self.assertEqual(response.status, 201)
+                    create_session.assert_called_once_with(OWNER_ID, device, 0, expected)
+                    await session.monitor
+
     async def test_proxy_socket_mode_is_set_before_ownership_transfer(self):
         device = Mock(url="http://192.168.90.20", verify_ssl=True)
         operations = Mock()
@@ -122,9 +143,10 @@ class SessionTests(unittest.IsolatedAsyncioTestCase):
                 patch.object(Path, "chmod", autospec=True, side_effect=operations.chmod),
                 patch.object(Path, "is_socket", return_value=True),
                 patch.object(asyncio, "start_unix_server", new_callable=AsyncMock, create=True),
-                patch.object(asyncio, "create_subprocess_exec", return_value=Mock(returncode=None)),
+                patch.object(asyncio, "create_subprocess_exec", return_value=Mock(returncode=None)) as launch,
             ):
-                await Session(OWNER_ID, device, 0).start()
+                await Session(OWNER_ID, device, 0, "ko-KR,fr-CA").start()
+            self.assertEqual(launch.call_args.args[-3:], (device.url, "true", "ko-KR,fr-CA"))
             proxy_socket = root / "proxy.sock"
             self.assertEqual(operations.mock_calls, [
                 call.chmod(x11_dir, 0o1777),
