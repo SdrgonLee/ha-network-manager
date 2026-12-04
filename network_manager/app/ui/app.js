@@ -1,5 +1,3 @@
-import RFB from "./novnc/core/rfb.js";
-
 const translations = {
   en: {
     devices: "Devices", empty: "Register devices in the app configuration.",
@@ -25,6 +23,7 @@ const translations = {
 };
 
 const element = (id) => document.getElementById(id);
+const loadRemoteViewer = () => import("./novnc/core/rfb.js").then((module) => module.default);
 const list = element("list");
 const viewer = element("viewer");
 const screen = element("screen");
@@ -103,7 +102,7 @@ function showDevices(status) {
   showStatus(status);
 }
 
-function attachScreen(retried = false) {
+function attachScreen(RFB, retried = false) {
   const currentToken = token;
   const socket = new URL(`./api/session/${currentToken}/screen`, import.meta.url);
   socket.protocol = socket.protocol === "https:" ? "wss:" : "ws:";
@@ -125,7 +124,7 @@ function attachScreen(retried = false) {
       const response = await request(`session/${currentToken}`).catch(() => null);
       if (token !== currentToken) return;
       if (response?.ok && (connected || !retried)) {
-        attachScreen(true);
+        attachScreen(RFB, true);
       } else if (response?.status === 404 || response?.status === 403) {
         showDevices("expired");
       } else {
@@ -135,14 +134,14 @@ function attachScreen(retried = false) {
   });
 }
 
-function showViewer(device) {
+function showViewer(device, RFB) {
   element("device-name").textContent = device.name;
   element("tls-warning").hidden = device.verify_ssl;
   lastActivity = 0;
   list.hidden = true;
   viewer.hidden = false;
   showStatus("connecting");
-  attachScreen();
+  attachScreen(RFB);
 }
 
 async function start(device, button) {
@@ -151,6 +150,7 @@ async function start(device, button) {
   button.disabled = true;
   showStatus("starting");
   try {
+    const RFB = await loadRemoteViewer();
     const response = await request("session", "POST", { device: device.id });
     if (!response.ok) {
       showStatus(response.status === 409 ? "busy" : "unavailable");
@@ -158,7 +158,7 @@ async function start(device, button) {
     }
     ({ token } = await response.json());
     sessionStorage.setItem(storageKey, token);
-    showViewer(device);
+    showViewer(device, RFB);
   } catch {
     showStatus("unavailable");
   } finally {
@@ -194,7 +194,7 @@ async function load() {
         const { device: id } = await session.json();
         const device = devices.find((item) => item.id === id);
         if (device) {
-          showViewer(device);
+          showViewer(device, await loadRemoteViewer());
           return;
         }
       }
