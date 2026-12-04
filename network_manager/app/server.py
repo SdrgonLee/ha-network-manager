@@ -14,6 +14,7 @@ import time
 
 from aiohttp import WSMsgType, web
 
+from desktop import DISPLAY_NUMBER
 from policy import load_devices, supervisor_owner
 from proxy import proxy_connection
 
@@ -22,6 +23,7 @@ APP_DIR = Path(__file__).resolve().parent
 UI_DIR = APP_DIR / "ui"
 NOVNC_DIR = Path("/usr/share/novnc")
 MDI_DIR = Path("/opt/mdi")
+X11_SOCKET_DIR = Path("/tmp/.X11-unix")
 BROWSER_UID = 12000
 IDLE_SECONDS = 600
 SCREEN_LEASE = 120
@@ -82,6 +84,8 @@ class Session:
         task.add_done_callback(self.tunnels.discard)
 
     async def start(self):
+        X11_SOCKET_DIR.mkdir(exist_ok=True)
+        X11_SOCKET_DIR.chmod(0o1777)
         os.chown(self.directory, BROWSER_UID, BROWSER_UID)
         proxy_path = self.directory / "proxy.sock"
         self.proxy = await asyncio.start_unix_server(self.accept_proxy, path=proxy_path)
@@ -98,16 +102,16 @@ class Session:
                 "PATH": "/usr/bin:/bin", "LANG": "C.UTF-8", "PYTHONDONTWRITEBYTECODE": "1",
             },
             stdin=asyncio.subprocess.DEVNULL,
-            stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL,
+            stdout=asyncio.subprocess.DEVNULL,
         )
         for _ in range(100):
             if self.process.returncode is not None:
-                break
+                raise RuntimeError(f"launcher exited with status {self.process.returncode}")
             if (self.directory / "screen.sock").is_socket():
                 self.activity = time.monotonic()
                 return
             await asyncio.sleep(0.08)
-        raise RuntimeError("isolated desktop unavailable")
+        raise RuntimeError("screen socket was not ready after 8 seconds")
 
     async def stop(self):
         if self.monitor and self.monitor is not asyncio.current_task():
@@ -122,6 +126,9 @@ class Session:
                 with suppress(ProcessLookupError):
                     os.killpg(self.process.pid, signal.SIGKILL)
             await self.process.wait()
+            # SIGKILL prevents Xvnc from removing its display lock and socket.
+            (X11_SOCKET_DIR.parent / f".X{DISPLAY_NUMBER}-lock").unlink(missing_ok=True)
+            (X11_SOCKET_DIR / f"X{DISPLAY_NUMBER}").unlink(missing_ok=True)
         await asyncio.gather(*tunnels, return_exceptions=True)
         if self.proxy:
             await self.proxy.wait_closed()
@@ -168,8 +175,9 @@ class NetworkManager:
             session = Session(request[OWNER], self.devices[device_id], device_id)
             try:
                 await session.start()
-            except (OSError, RuntimeError):
-                LOGGER.error("Unable to start isolated desktop. Check AppArmor, user namespaces and image packages.")
+            except (OSError, RuntimeError) as error:
+                detail = f"{error.strerror} (errno {error.errno})" if isinstance(error, OSError) else str(error)
+                LOGGER.error("Unable to start isolated desktop: %s.", detail)
                 await session.stop()
                 raise web.HTTPServiceUnavailable() from None
             except asyncio.CancelledError:
