@@ -89,8 +89,9 @@ class Session:
         os.chown(self.directory, BROWSER_UID, BROWSER_UID)
         proxy_path = self.directory / "proxy.sock"
         self.proxy = await asyncio.start_unix_server(self.accept_proxy, path=proxy_path)
-        os.chown(proxy_path, BROWSER_UID, BROWSER_UID)
+        # The app lacks CAP_FOWNER, so set the mode while it still owns the socket.
         proxy_path.chmod(0o600)
+        os.chown(proxy_path, BROWSER_UID, BROWSER_UID)
         self.process = await asyncio.create_subprocess_exec(
             "/usr/local/bin/browser-netns", "/usr/bin/tini", "--",
             "/usr/bin/python3", str(APP_DIR / "desktop.py"), str(self.directory),

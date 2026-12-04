@@ -7,7 +7,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from unittest.mock import Mock
+from unittest.mock import AsyncMock, Mock, call, patch
 
 from aiohttp import web
 from aiohttp.test_utils import TestClient, TestServer, make_mocked_request
@@ -19,7 +19,7 @@ sys.path.insert(0, str(ROOT / "network_manager" / "app"))
 
 from policy import Device, load_devices, supervisor_owner
 from proxy import proxy_connection
-from server import OWNER, NetworkManager, build_app, ingress_only
+from server import BROWSER_UID, OWNER, NetworkManager, Session, build_app, ingress_only
 
 
 OWNER_ID = "a" * 32
@@ -106,6 +106,32 @@ class IngressTests(unittest.IsolatedAsyncioTestCase):
                 manager.owned_session(request)
             request[OWNER] = OWNER_ID
             self.assertIs(manager.owned_session(request), manager.session)
+
+
+class SessionTests(unittest.IsolatedAsyncioTestCase):
+    async def test_proxy_socket_mode_is_set_before_ownership_transfer(self):
+        device = Mock(url="http://192.168.90.20", verify_ssl=True)
+        operations = Mock()
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            x11_dir = root / "x11"
+            with (
+                patch("server.X11_SOCKET_DIR", x11_dir),
+                patch("server.tempfile.mkdtemp", return_value=directory),
+                patch("server.os.chown", operations.chown, create=True),
+                patch.object(Path, "chmod", autospec=True, side_effect=operations.chmod),
+                patch.object(Path, "is_socket", return_value=True),
+                patch.object(asyncio, "start_unix_server", new_callable=AsyncMock, create=True),
+                patch.object(asyncio, "create_subprocess_exec", return_value=Mock(returncode=None)),
+            ):
+                await Session(OWNER_ID, device, 0).start()
+            proxy_socket = root / "proxy.sock"
+            self.assertEqual(operations.mock_calls, [
+                call.chmod(x11_dir, 0o1777),
+                call.chown(root, BROWSER_UID, BROWSER_UID),
+                call.chmod(proxy_socket, 0o600),
+                call.chown(proxy_socket, BROWSER_UID, BROWSER_UID),
+            ])
 
 
 class SocksTests(unittest.IsolatedAsyncioTestCase):
