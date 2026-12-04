@@ -34,7 +34,7 @@ HA 관리자 계정으로 로그인해 **웹 UI 열기**를 선택합니다. 장
 
 ## 접속 방식
 
-등록한 장비는 Browser Mode에서 열립니다. 기존 구성 형식을 사용합니다. 장비의 입력 필드를 선택한 뒤 앱의 키보드 버튼으로 모바일 키보드를 엽니다.
+등록한 장비는 Browser Mode에서 열립니다. 고밀도 터치 화면에는 가로·세로 최대 2배의 픽셀을 전송하므로 화면을 갱신할 때 전송량이 늘어날 수 있습니다. 앱의 키보드 버튼으로 모바일 키보드를 열면 장비 화면에서 입력칸을 바꿔도 열린 키보드를 계속 사용할 수 있습니다. 장비의 입력칸을 직접 터치해 키보드를 자동으로 여는 동작은 원격 화면이 입력 포커스 정보를 전달하지 않아 지원하지 않습니다.
 
 Proxy Mode 검토에 참고한 `ha-local-web-ui`는 MIT 라이선스의 HA Core 통합입니다. HA WebSocket에서 세션을 발급하고, Opaque Origin 프레임에서 URL 재작성과 네트워크 요청 중계를 적용합니다. 이 App의 사용자 확인은 Supervisor Ingress를 거치며 장비 스크립트의 직접 네트워크 연결까지 차단해야 합니다. [참고 프로젝트 라이선스](https://github.com/ashald/ha-local-web-ui/blob/main/LICENSE) · [세션 발급](https://github.com/ashald/ha-local-web-ui/blob/main/custom_components/local_web_ui/websocket.py#L122) · [요청 재작성](https://github.com/ashald/ha-local-web-ui/blob/main/custom_components/local_web_ui/inject.js#L32)
 

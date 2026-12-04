@@ -111,10 +111,10 @@ class IngressTests(unittest.IsolatedAsyncioTestCase):
 class SessionTests(unittest.IsolatedAsyncioTestCase):
     async def test_session_start_accepts_optional_browser_languages(self):
         device = Mock()
-        for body, expected in (
-            ({"device": 0}, ""),
-            ({"device": 0, "languages": "ko-KR"}, ""),
-            ({"device": 0, "languages": ["ko-KR", None, "en,ko", "en-US\n", "fr-CA"]}, "ko-KR,fr-CA"),
+        for body, languages, pixel_ratio in (
+            ({"device": 0}, "", 1),
+            ({"device": 0, "languages": "ko-KR", "pixel_ratio": 3}, "", 1),
+            ({"device": 0, "languages": ["ko-KR", None, "en,ko", "en-US\n", "fr-CA"], "pixel_ratio": 2}, "ko-KR,fr-CA", 2),
         ):
             with self.subTest(body=body):
                 manager = NetworkManager((device,), False)
@@ -125,9 +125,10 @@ class SessionTests(unittest.IsolatedAsyncioTestCase):
                     session = create_session.return_value
                     session.start = AsyncMock()
                     session.token = "local-test-token"
+                    session.pixel_ratio = pixel_ratio
                     response = await manager.start(request)
                     self.assertEqual(response.status, 201)
-                    create_session.assert_called_once_with(OWNER_ID, device, 0, expected)
+                    create_session.assert_called_once_with(OWNER_ID, device, 0, languages, pixel_ratio)
                     await session.monitor
 
     async def test_proxy_socket_mode_is_set_before_ownership_transfer(self):
@@ -145,8 +146,8 @@ class SessionTests(unittest.IsolatedAsyncioTestCase):
                 patch.object(asyncio, "start_unix_server", new_callable=AsyncMock, create=True),
                 patch.object(asyncio, "create_subprocess_exec", return_value=Mock(returncode=None)) as launch,
             ):
-                await Session(OWNER_ID, device, 0, "ko-KR,fr-CA").start()
-            self.assertEqual(launch.call_args.args[-3:], (device.url, "true", "ko-KR,fr-CA"))
+                await Session(OWNER_ID, device, 0, "ko-KR,fr-CA", 2).start()
+            self.assertEqual(launch.call_args.args[-4:], (device.url, "true", "ko-KR,fr-CA", "2"))
             proxy_socket = root / "proxy.sock"
             self.assertEqual(operations.mock_calls, [
                 call.chmod(x11_dir, 0o1777),

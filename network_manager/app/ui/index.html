@@ -30,17 +30,17 @@
           <button type="button" data-key="back"><span class="mdi mdi-arrow-left" aria-hidden="true"></span></button>
           <button type="button" data-key="forward"><span class="mdi mdi-arrow-right" aria-hidden="true"></span></button>
           <button type="button" data-key="refresh"><span class="mdi mdi-refresh" aria-hidden="true"></span></button>
-          <button type="button" id="keyboard"><span class="mdi mdi-keyboard-outline" aria-hidden="true"></span></button>
+          <button type="button" id="keyboard" aria-controls="keyboard-panel" aria-expanded="false"><span class="mdi mdi-keyboard-outline" aria-hidden="true"></span></button>
           <button type="button" id="fullscreen"><span class="mdi mdi-fullscreen" aria-hidden="true"></span></button>
         </div>
       </div>
       <p id="tls-warning" class="notice warning" data-label="tls" hidden></p>
-      <div id="screen" aria-label="Remote screen"></div>
       <div id="keyboard-panel" hidden>
         <label for="typing" data-label="typing">Remote keyboard</label>
         <input id="typing" type="password" autocomplete="off" autocapitalize="off" spellcheck="false">
         <button type="button" id="enter" data-label="enter">Enter</button>
       </div>
+      <div id="screen" aria-label="Remote screen"></div>
     </section>
   </main>
 </body>

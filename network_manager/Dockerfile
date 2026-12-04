@@ -12,7 +12,7 @@ LABEL io.hass.name="HA Network Manager" \
       io.hass.description="Open registered LAN management pages from Home Assistant Ingress" \
       io.hass.type="app" \
       io.hass.arch="amd64" \
-      io.hass.version="0.2.0" \
+      io.hass.version="0.2.1" \
       org.opencontainers.image.licenses="MIT"
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates chromium fonts-liberation fonts-noto-cjk \
@@ -22,6 +22,9 @@ RUN apt-get update \
     && useradd --system --uid 12000 --gid 12000 --home-dir /nonexistent --no-create-home browser
 # Backport noVNC's nonblocking WebCodecs probe to Debian trixie.
 RUN sed -i 's/^supportsWebCodecsH264Decode = await _checkWebCodecsH264DecodeSupport();$/_checkWebCodecsH264DecodeSupport().then((supported) => { supportsWebCodecsH264Decode = supported; }).catch(() => {});/' /usr/share/novnc/core/util/browser.js
+# Request physical pixels from VNC while retaining CSS pixels for scaling and pointer coordinates.
+RUN sed -i '/^    _requestRemoteResize() {$/,/^    }$/s/^        const size = this\._screenSize();$/        const { w, h } = this._screenSize();\n        const pixelRatio = this.pixelRatio === 2 ? 2 : 1;\n        const size = { w: w * pixelRatio, h: h * pixelRatio };/' /usr/share/novnc/core/rfb.js \
+    && grep -qF 'const size = { w: w * pixelRatio, h: h * pixelRatio };' /usr/share/novnc/core/rfb.js
 COPY --from=build /netns /usr/local/bin/browser-netns
 COPY --from=build /mdi /opt/mdi
 WORKDIR /opt/network_manager

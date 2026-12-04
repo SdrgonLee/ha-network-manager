@@ -77,7 +77,7 @@ button:disabled { opacity: .55; cursor: wait; }
   /* noVNC appends its fallback cursor canvas directly to the body. */
   body > canvas { visibility: hidden !important; }
 }
-#keyboard-panel { flex-wrap: wrap; margin-top: 8px; }
+#keyboard-panel { flex-wrap: wrap; margin-bottom: 8px; }
 #typing { min-width: 0; flex: 1; }
 #viewer:fullscreen, #viewer.expanded {
   display: flex;

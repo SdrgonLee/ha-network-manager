@@ -19,7 +19,7 @@ def launch(name: str, command: list[str], *, stderr=subprocess.DEVNULL):
         raise SystemExit(f"{name} launch failed (errno {error.errno}): {error.strerror}") from None
 
 
-def main(directory: Path, url: str, verify_ssl: bool, languages: str) -> int:
+def main(directory: Path, url: str, verify_ssl: bool, languages: str, pixel_ratio: str) -> int:
     os.umask(0o077)
     profile = directory / "profile"
     if languages:
@@ -70,7 +70,7 @@ def main(directory: Path, url: str, verify_ssl: bool, languages: str) -> int:
         "--disable-extensions", "--disable-gpu", "--no-first-run", "--no-default-browser-check",
         "--ozone-platform=x11", "--password-store=basic", "--kiosk",
         "--proxy-server=socks5://127.0.0.1:1080", "--proxy-bypass-list=<-loopback>",
-        f"--user-data-dir={profile}",
+        f"--user-data-dir={profile}", f"--force-device-scale-factor={pixel_ratio}",
     ]
     if not verify_ssl:
         command.append("--ignore-certificate-errors")
@@ -88,4 +88,4 @@ def main(directory: Path, url: str, verify_ssl: bool, languages: str) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main(Path(sys.argv[1]), sys.argv[2], sys.argv[3] == "true", sys.argv[4]))
+    sys.exit(main(Path(sys.argv[1]), sys.argv[2], sys.argv[3] == "true", sys.argv[4], sys.argv[5]))

@@ -28,6 +28,8 @@ const list = element("list");
 const viewer = element("viewer");
 const screen = element("screen");
 const typing = element("typing");
+const keyboard = element("keyboard");
+const keyboardPanel = element("keyboard-panel");
 const language = element("language");
 const storageKey = `network-manager:${new URL(".", import.meta.url).pathname}`;
 const languageKey = "network-manager-language";
@@ -95,19 +97,23 @@ function showDevices(status) {
   sessionStorage.removeItem(storageKey);
   viewer.classList.remove("expanded");
   if (document.fullscreenElement === viewer) document.exitFullscreen().catch(() => {});
-  element("keyboard-panel").hidden = true;
+  keyboardPanel.hidden = true;
+  keyboard.setAttribute("aria-expanded", "false");
   typing.value = "";
   viewer.hidden = true;
   list.hidden = false;
   showStatus(status);
 }
 
-function attachScreen(RFB, retried = false) {
+function attachScreen(RFB, pixelRatio, retried = false) {
   const currentToken = token;
   const socket = new URL(`./api/session/${currentToken}/screen`, import.meta.url);
   socket.protocol = socket.protocol === "https:" ? "wss:" : "ws:";
   const client = new RFB(screen, socket.href);
   rfb = client;
+  client.qualityLevel = 9;
+  client.pixelRatio = pixelRatio;
+  client.focusOnClick = keyboardPanel.hidden;
   client.scaleViewport = true;
   client.resizeSession = true;
   client.addEventListener("connect", () => {
@@ -124,7 +130,7 @@ function attachScreen(RFB, retried = false) {
       const response = await request(`session/${currentToken}`).catch(() => null);
       if (token !== currentToken) return;
       if (response?.ok && (connected || !retried)) {
-        attachScreen(RFB, true);
+        attachScreen(RFB, pixelRatio, true);
       } else if (response?.status === 404 || response?.status === 403) {
         showDevices("expired");
       } else {
@@ -134,14 +140,14 @@ function attachScreen(RFB, retried = false) {
   });
 }
 
-function showViewer(device, RFB) {
+function showViewer(device, RFB, pixelRatio) {
   element("device-name").textContent = device.name;
   element("tls-warning").hidden = device.verify_ssl;
   lastActivity = 0;
   list.hidden = true;
   viewer.hidden = false;
   showStatus("connecting");
-  attachScreen(RFB);
+  attachScreen(RFB, pixelRatio);
 }
 
 async function start(device, button) {
@@ -151,14 +157,19 @@ async function start(device, button) {
   showStatus("starting");
   try {
     const RFB = await loadRemoteViewer();
-    const response = await request("session", "POST", { device: device.id, languages: navigator.languages });
+    const response = await request("session", "POST", {
+      device: device.id,
+      languages: navigator.languages,
+      pixel_ratio: matchMedia("(pointer: coarse)").matches && devicePixelRatio >= 2 ? 2 : 1,
+    });
     if (!response.ok) {
       showStatus(response.status === 409 ? "busy" : "unavailable");
       return;
     }
-    ({ token } = await response.json());
+    const session = await response.json();
+    token = session.token;
     sessionStorage.setItem(storageKey, token);
-    showViewer(device, RFB);
+    showViewer(device, RFB, session.pixel_ratio ?? 1);
   } catch {
     showStatus("unavailable");
   } finally {
@@ -191,10 +202,10 @@ async function load() {
     if (token) {
       const session = await request(`session/${token}`);
       if (session.ok) {
-        const { device: id } = await session.json();
+        const { device: id, pixel_ratio: pixelRatio = 1 } = await session.json();
         const device = devices.find((item) => item.id === id);
         if (device) {
-          showViewer(device, await loadRemoteViewer());
+          showViewer(device, await loadRemoteViewer(), pixelRatio);
           return;
         }
       }
@@ -231,7 +242,7 @@ for (const button of document.querySelectorAll("[data-key]")) {
     if (code !== "F5") rfb.sendKey(0xffe9, "AltLeft", true);
     rfb.sendKey(keysym, code);
     if (code !== "F5") rfb.sendKey(0xffe9, "AltLeft", false);
-    rfb.focus();
+    if (keyboardPanel.hidden) rfb.focus();
     activity();
   });
 }
@@ -253,10 +264,11 @@ element("fullscreen").addEventListener("click", async () => {
   }
 });
 
-element("keyboard").addEventListener("click", () => {
-  const panel = element("keyboard-panel");
-  panel.hidden = !panel.hidden;
-  if (!panel.hidden) typing.focus();
+keyboard.addEventListener("click", () => {
+  keyboardPanel.hidden = !keyboardPanel.hidden;
+  keyboard.setAttribute("aria-expanded", String(!keyboardPanel.hidden));
+  if (rfb) rfb.focusOnClick = keyboardPanel.hidden;
+  if (!keyboardPanel.hidden) typing.focus({ preventScroll: true });
 });
 function sendText() {
   if (ready) {
