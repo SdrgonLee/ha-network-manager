@@ -12,7 +12,7 @@ LABEL io.hass.name="HA Network Manager" \
       io.hass.description="Open registered LAN management pages from Home Assistant Ingress" \
       io.hass.type="app" \
       io.hass.arch="amd64" \
-      io.hass.version="0.1.1" \
+      io.hass.version="0.1.2" \
       org.opencontainers.image.licenses="MIT"
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates chromium fonts-liberation fonts-noto-cjk \

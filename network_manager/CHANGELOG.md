@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.2
+
+- Debian의 aiohttp 3.11에 없는 `RequestKey` 사용을 제거해 앱 시작 오류를 수정했습니다.
+
 ## 0.1.1
 
 - Dockerfile의 두 단계를 Debian으로 지정해 Supervisor가 전달하는 기본 이미지 인수로 실행 단계가 Alpine으로 바뀌는 설치 오류를 수정했습니다.

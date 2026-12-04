@@ -26,7 +26,7 @@ BROWSER_UID = 12000
 IDLE_SECONDS = 600
 SCREEN_LEASE = 120
 LOGGER = logging.getLogger("network_manager")
-OWNER = web.RequestKey("owner", str)
+OWNER = "network_manager.owner"
 HEADERS = {
     "Cache-Control": "no-store",
     "Referrer-Policy": "no-referrer",
