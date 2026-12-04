@@ -8,7 +8,7 @@ profile network_manager flags=(attach_disconnected,mediate_deleted) {
   ptrace (read,readby) peer=**,
 
   deny mount,
-  deny /data/ w,
+  deny /data/{,**} wklx,
   deny /run/{api,supervisor,dbus}/{,**} rwklx,
   deny /run/docker.sock rwklx,
   deny /proc/sys/** w,

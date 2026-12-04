@@ -237,7 +237,7 @@ for (const button of document.querySelectorAll("[data-key]")) {
 }
 
 for (const event of ["pointerdown", "keydown", "wheel", "touchstart"]) {
-  screen.addEventListener(event, activity, { passive: true });
+  screen.addEventListener(event, activity, { capture: true, passive: true });
 }
 element("fullscreen").addEventListener("click", async () => {
   if (document.fullscreenElement === viewer) {
