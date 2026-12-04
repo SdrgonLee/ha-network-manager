@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Network Manager</title>
+  <link rel="stylesheet" href="./mdi/css/materialdesignicons.min.css">
+  <link rel="stylesheet" href="./style.css">
+  <script type="module" src="./app.js"></script>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>Network Manager</h1>
+      <select id="language" aria-label="Language">
+        <option value="en">English</option>
+        <option value="ko">한국어</option>
+      </select>
+    </header>
+    <p id="status" class="notice" role="status" hidden></p>
+    <section id="list">
+      <h2 data-label="devices">Devices</h2>
+      <div id="devices" class="devices"></div>
+    </section>
+    <section id="viewer" hidden>
+      <div class="toolbar">
+        <button id="leave" type="button" data-label="devices">Devices</button>
+        <h2 id="device-name"></h2>
+        <div class="controls">
+          <button type="button" data-key="back"><span class="mdi mdi-arrow-left" aria-hidden="true"></span></button>
+          <button type="button" data-key="forward"><span class="mdi mdi-arrow-right" aria-hidden="true"></span></button>
+          <button type="button" data-key="refresh"><span class="mdi mdi-refresh" aria-hidden="true"></span></button>
+          <button type="button" id="keyboard"><span class="mdi mdi-keyboard-outline" aria-hidden="true"></span></button>
+          <button type="button" id="fullscreen"><span class="mdi mdi-fullscreen" aria-hidden="true"></span></button>
+        </div>
+      </div>
+      <p id="tls-warning" class="notice warning" data-label="tls" hidden></p>
+      <div id="screen" aria-label="Remote screen"></div>
+      <div id="keyboard-panel" hidden>
+        <label for="typing" data-label="typing">Remote keyboard</label>
+        <input id="typing" type="password" autocomplete="off" autocapitalize="off" spellcheck="false">
+        <button type="button" id="enter" data-label="enter">Enter</button>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

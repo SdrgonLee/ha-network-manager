@@ -1,0 +1,149 @@
+import asyncio
+from ipaddress import ip_address
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest.mock import Mock
+
+from aiohttp import web
+from aiohttp.test_utils import TestClient, TestServer, make_mocked_request
+from multidict import CIMultiDict
+import yaml
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "network_manager" / "app"))
+
+from policy import Device, load_devices, supervisor_owner
+from proxy import proxy_connection
+from server import OWNER, NetworkManager, build_app, ingress_only
+
+
+OWNER_ID = "a" * 32
+ADMIN_HEADERS = CIMultiDict({
+    "X-Remote-User-Id": OWNER_ID,
+    "X-Remote-User-Groups": "system-admin",
+})
+
+
+class ConfigTests(unittest.TestCase):
+    def test_manifest_and_empty_defaults(self):
+        config = yaml.safe_load((ROOT / "network_manager" / "config.yaml").read_text(encoding="utf-8"))
+        self.assertEqual(config["version"], "0.1.0")
+        self.assertEqual(config["arch"], ["amd64"])
+        self.assertTrue(config["ingress"] and config["panel_admin"] and config["apparmor"])
+        self.assertEqual(config["ports"], {})
+        for key in ("host_network", "full_access", "docker_api", "hassio_api", "auth_api", "homeassistant_api"):
+            self.assertFalse(config[key], key)
+        self.assertFalse(config.get("privileged"))
+        self.assertEqual(load_devices(config["options"]), ())
+
+    def test_device_defaults_and_custom_https_path(self):
+        first, second = load_devices({"ha_host_ips": ["192.168.90.10"], "devices": [
+            {"name": "HTTP", "url": "http://192.168.90.20"},
+            {"name": "HTTPS", "url": "https://[fd12::20]:8443/admin/?lang=ko", "verify_ssl": False},
+        ]})
+        self.assertEqual((first.port, first.icon, first.verify_ssl), (80, "mdi:lan", True))
+        self.assertEqual((second.url, second.port, second.verify_ssl),
+                         ("https://[fd12::20]:8443/admin/?lang=ko", 8443, False))
+
+    def test_unsafe_destinations_and_missing_host_exclusions(self):
+        for url in (
+            "http://127.0.0.1", "http://169.254.169.254", "https://example.com",
+            "http://192.168.90.10:1234", "http://172.30.32.2", "http://[fd0c:ac1e:2100::2]",
+            "http://8.8.8.8", "http://[::ffff:192.168.90.20]",
+            "http://user:pass@192.168.90.20", "http://192.168.90.20:0",
+            "ftp://192.168.90.20", "http://0300.0250.0132.0024",
+        ):
+            with self.subTest(url=url), self.assertRaises(ValueError):
+                load_devices({"ha_host_ips": ["192.168.90.10"], "devices": [{"name": "Device", "url": url}]})
+        with self.assertRaises(ValueError):
+            load_devices({"devices": [{"name": "Device", "url": "http://192.168.90.20"}]})
+
+
+class IngressTests(unittest.IsolatedAsyncioTestCase):
+    async def test_peer_identity_cannot_be_forged(self):
+        self.assertIsNone(supervisor_owner(("127.0.0.1", 1234), ADMIN_HEADERS))
+        self.assertIsNone(supervisor_owner(("172.30.32.2", 1234), CIMultiDict()))
+        headers = ADMIN_HEADERS.copy()
+        headers["X-Remote-User-Groups"] = "system-users"
+        self.assertIsNone(supervisor_owner(("172.30.32.2", 1234), headers))
+        headers.add("X-Remote-User-Groups", "system-admin")
+        self.assertIsNone(supervisor_owner(("172.30.32.2", 1234), headers))
+        self.assertEqual(supervisor_owner(("172.30.32.2", 1234), ADMIN_HEADERS), OWNER_ID)
+
+    async def test_mutations_require_same_origin_request_header(self):
+        transport = Mock()
+        transport.get_extra_info.return_value = ("172.30.32.2", 1234)
+        request = make_mocked_request("POST", "/api/session", transport=transport, headers=ADMIN_HEADERS)
+        with self.assertRaises(web.HTTPForbidden):
+            await ingress_only(request, None)
+
+    async def test_real_direct_http_and_websocket_rejected(self):
+        with tempfile.TemporaryDirectory() as directory:
+            assets = Path(directory)
+            for name in ("vendor", "core"):
+                (assets / name).mkdir()
+            app = build_app((), novnc_dir=assets, mdi_dir=assets)
+            async with TestClient(TestServer(app)) as client:
+                response = await client.get("/api/devices", headers=ADMIN_HEADERS)
+                self.assertEqual(response.status, 403)
+                with self.assertRaisesRegex(Exception, "403"):
+                    await client.ws_connect("/api/session/any/screen", headers=ADMIN_HEADERS)
+
+    async def test_different_admin_cannot_access_session(self):
+        manager = NetworkManager((), False)
+        manager.session = Mock(owner=OWNER_ID, token="secret-token")
+        for path in ("", "/screen", "/activity"):
+            request = make_mocked_request("GET", "/api/session/secret-token" + path)
+            request.match_info["token"] = "secret-token"
+            request[OWNER] = "b" * 32
+            with self.assertRaises(web.HTTPNotFound):
+                manager.owned_session(request)
+            request[OWNER] = OWNER_ID
+            self.assertIs(manager.owned_session(request), manager.session)
+
+
+class SocksTests(unittest.IsolatedAsyncioTestCase):
+    async def test_only_the_exact_device_can_receive_streams(self):
+        headers_received = []
+
+        async def mock_http(reader, writer):
+            headers_received.append(await reader.readuntil(b"\r\n\r\n"))
+            writer.write(b"HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: 2\r\n\r\nOK")
+            await writer.drain()
+            writer.close()
+
+        async with await asyncio.start_server(mock_http, "127.0.0.1", 0) as target:
+            port = target.sockets[0].getsockname()[1]
+            device = Device("Mock", "http://127.0.0.1", ip_address("127.0.0.1"), port, "mdi:lan", True)
+
+            async def broker(reader, writer):
+                await proxy_connection(reader, writer, device)
+
+            async with await asyncio.start_server(broker, "127.0.0.1", 0) as proxy:
+                proxy_port = proxy.sockets[0].getsockname()[1]
+                for host, proxy_target, expected in (
+                    (b"localhost", port, 2),
+                    (b"127.0.0.2", port, 2),
+                    (b"127.0.0.1", port ^ 1, 2),
+                    (b"127.0.0.1", port, 0),
+                ):
+                    reader, writer = await asyncio.open_connection("127.0.0.1", proxy_port)
+                    writer.write(b"\x05\x01\x00")
+                    await writer.drain()
+                    self.assertEqual(await reader.readexactly(2), b"\x05\x00")
+                    writer.write(b"\x05\x01\x00\x03" + bytes([len(host)]) + host + proxy_target.to_bytes(2, "big"))
+                    await writer.drain()
+                    self.assertEqual((await reader.readexactly(10))[1], expected)
+                    if expected == 0:
+                        writer.write(b"GET /fixture HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")
+                        await writer.drain()
+                        self.assertTrue((await reader.read()).endswith(b"OK"))
+                    writer.close()
+                    await writer.wait_closed()
+                self.assertEqual(headers_received, [b"GET /fixture HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n"])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,12 @@
+__pycache__/
+*.py[cod]
+.venv/
+.env*
+*.log
+options.json
+*.pem
+*.key
+*.pfx
+*.p12
+*.local.*
+profiles/

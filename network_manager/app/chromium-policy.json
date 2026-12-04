@@ -1,0 +1,14 @@
+{
+  "AutofillAddressEnabled": false,
+  "AutofillCreditCardEnabled": false,
+  "BackgroundModeEnabled": false,
+  "BrowserSignin": 0,
+  "DefaultNotificationsSetting": 2,
+  "DefaultPopupsSetting": 2,
+  "DevToolsAvailability": 2,
+  "DownloadRestrictions": 3,
+  "PasswordManagerEnabled": false,
+  "SSLErrorOverrideAllowed": false,
+  "SyncDisabled": true,
+  "URLBlocklist": ["file://*", "chrome://*", "chrome-extension://*", "devtools://*"]
+}

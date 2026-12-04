@@ -1,0 +1,17 @@
+#include <tunables/global>
+
+profile network_manager flags=(attach_disconnected,mediate_deleted) {
+  file,
+  network,
+  capability,
+  signal,
+  ptrace (read,readby) peer=**,
+
+  deny mount,
+  deny /data/ w,
+  deny /run/{api,supervisor,dbus}/{,**} rwklx,
+  deny /run/docker.sock rwklx,
+  deny /proc/sys/** w,
+  deny /proc/{sysrq-trigger,kcore} rwklx,
+  deny /sys/** wklx,
+}
