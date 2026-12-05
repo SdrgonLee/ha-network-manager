@@ -30,6 +30,7 @@ body {
   font: 16px/1.45 system-ui, sans-serif;
 }
 main { max-width: 1480px; margin: 0 auto; padding: 16px clamp(12px, 3vw, 32px); }
+main.viewing { height: 100dvh; max-width: none; padding: clamp(6px, 1vw, 12px); display: flex; flex-direction: column; }
 header, .toolbar, .controls, #keyboard-panel { display: flex; align-items: center; gap: 8px; }
 header { justify-content: space-between; margin-bottom: 24px; }
 h1, h2, p { margin: 0; }
@@ -45,6 +46,9 @@ button, input, select {
   font: inherit;
 }
 button { cursor: pointer; }
+@media (hover: hover) {
+  button:hover:not(:disabled) { border-color: var(--accent); }
+}
 button:disabled { opacity: .55; cursor: wait; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .devices {
@@ -53,28 +57,35 @@ button:disabled { opacity: .55; cursor: wait; }
   gap: 12px;
   margin-top: 12px;
 }
-.device { display: flex; align-items: center; gap: 12px; min-height: 65px; text-align: start; }
+.device { display: flex; align-items: center; gap: 12px; min-height: 68px; text-align: start; font-weight: 600; }
 .device span { overflow-wrap: anywhere; }
-.device-mode { margin-inline-start: auto; color: var(--muted); font-size: .8rem; }
+.device .mdi { display: grid; place-items: center; flex: 0 0 38px; height: 38px; border-radius: 8px; background: var(--canvas); }
+.device-mode { margin-inline-start: auto; color: var(--muted); font-size: .8rem; font-weight: 400; }
 .mdi { font-size: 22px; line-height: 1; color: var(--accent); }
 .notice { color: var(--muted); margin-bottom: 12px; }
-.warning { color: var(--warning); margin: 8px 0; }
-.toolbar { flex-wrap: wrap; margin-bottom: 8px; }
-#device-name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-.controls { gap: 4px; }
-.controls button { width: 44px; padding: 0; }
+.warning { color: var(--warning); margin: 0 0 6px; font-size: .8rem; }
+#viewer { display: flex; flex: 1; flex-direction: column; min-height: 0; }
+.toolbar { flex: 0 0 auto; gap: 6px; margin-bottom: 6px; }
+#device-name { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 1rem; }
+.controls { flex: 0 0 auto; gap: 4px; }
+.toolbar button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 0; min-width: 44px; }
+.toolbar button .mdi { margin: 0; }
+.controls button { width: 44px; }
+#leave { padding: 0 8px; }
+#viewer-status { margin: 0 0 6px; font-size: .9rem; }
 #screen {
   display: flex;
+  flex: 1;
+  min-height: 0;
   overflow: hidden;
   width: 100%;
-  height: max(230px, calc(100dvh - 170px));
   border-radius: 8px;
   background: #11161b;
   touch-action: none;
 }
 #screen > div { flex: 1; min-width: 0; min-height: 0; }
 #screen.proxy { touch-action: auto; background: var(--surface); }
-#screen iframe { width: 100%; height: 100%; border: 0; }
+#screen iframe { flex: 1; min-width: 0; border: 0; }
 @media (hover: none) and (pointer: coarse) {
   #screen canvas { cursor: none !important; }
   /* noVNC appends its fallback cursor canvas directly to the body. */
@@ -89,8 +100,6 @@ button:disabled { opacity: .55; cursor: wait; }
   padding: 8px;
 }
 #viewer.expanded { position: fixed; inset: 0; z-index: 1; }
-#viewer:fullscreen #screen, #viewer.expanded #screen { flex: 1; height: auto; min-height: 0; }
 @media (max-width: 520px) {
-  .controls { flex-basis: 100%; }
-  #screen { height: max(200px, calc(100dvh - 218px)); }
+  .leave-label { display: none; }
 }

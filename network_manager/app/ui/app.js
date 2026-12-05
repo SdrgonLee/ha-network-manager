@@ -9,6 +9,8 @@ const translations = {
     back: "Back", forward: "Forward", refresh: "Reload", keyboard: "Keyboard",
     fullscreen: "Full screen", typing: "Remote keyboard", enter: "Enter", screen: "Remote screen",
     proxy: "Proxy Mode", browser: "Browser Mode", proxyError: "The device page could not be loaded. Try Browser Mode.",
+    proxyLoading: "Loading device page…", proxyUnsupported: "This page needs Browser Mode.",
+    proxyCertificate: "The device HTTPS certificate could not be verified. Check the device TLS configuration.",
     proxyNotice: "Use Proxy Mode only for trusted devices. Device scripts run in this browser.",
   },
   ko: {
@@ -22,6 +24,8 @@ const translations = {
     back: "뒤로", forward: "앞으로", refresh: "새로고침", keyboard: "키보드",
     fullscreen: "전체 화면", typing: "원격 키보드", enter: "Enter", screen: "원격 화면",
     proxy: "Proxy Mode", browser: "Browser Mode", proxyError: "장비 페이지를 불러오지 못했습니다. Browser Mode를 사용하십시오.",
+    proxyLoading: "장비 페이지를 불러오는 중입니다.", proxyUnsupported: "이 페이지는 Browser Mode에서 열어야 합니다.",
+    proxyCertificate: "장비의 HTTPS 인증서를 검증할 수 없습니다. 장비의 TLS 구성을 확인하십시오.",
     proxyNotice: "신뢰하는 장비에만 Proxy Mode를 사용하십시오. 장비 스크립트가 이 브라우저에서 실행됩니다.",
   },
 };
@@ -50,7 +54,8 @@ let currentDevice;
 
 function showStatus(key) {
   notice = key;
-  const status = element("status");
+  const status = element(viewer.hidden ? "status" : "viewer-status");
+  element(viewer.hidden ? "viewer-status" : "status").hidden = true;
   status.textContent = key ? translations[language.value][key] : "";
   status.hidden = !key;
 }
@@ -61,8 +66,8 @@ function setLanguage() {
   for (const target of document.querySelectorAll("[data-label]")) {
     target.textContent = labels[target.dataset.label];
   }
-  for (const target of document.querySelectorAll("[data-key], #keyboard, #fullscreen")) {
-    const label = labels[target.dataset.key || target.id];
+  for (const target of document.querySelectorAll("[data-key], #keyboard, #fullscreen, #leave, #switch-browser")) {
+    const label = labels[target.dataset.key || ({leave: "devices", "switch-browser": "browser"}[target.id] ?? target.id)];
     target.title = label;
     target.setAttribute("aria-label", label);
   }
@@ -110,6 +115,8 @@ function showDevices(status) {
   keyboard.setAttribute("aria-expanded", "false");
   typing.value = "";
   viewer.hidden = true;
+  element("app").classList.remove("viewing");
+  element("app-header").hidden = false;
   list.hidden = false;
   showStatus(status);
 }
@@ -153,6 +160,7 @@ async function showViewer(device, session, RFB) {
   currentDevice = device;
   const proxy = session.mode === "proxy";
   element("device-name").textContent = device.name;
+  element("device-name").title = device.name;
   element("tls-warning").hidden = device.verify_ssl;
   element("proxy-warning").hidden = !proxy;
   element("switch-browser").hidden = !proxy;
@@ -160,10 +168,12 @@ async function showViewer(device, session, RFB) {
   screen.classList.toggle("proxy", proxy);
   lastActivity = 0;
   list.hidden = true;
+  element("app-header").hidden = true;
+  element("app").classList.add("viewing");
   viewer.hidden = false;
-  showStatus("connecting");
+  showStatus(proxy ? "proxyLoading" : "connecting");
   if (proxy) {
-    const {openProxyViewer} = await import("./proxy-viewer.js");
+    const {openProxyViewer} = await import("./proxy-viewer.js?v=0.3.1");
     if (session.token === token) {
       proxyViewer = openProxyViewer(screen, session, showStatus, () => showDevices("expired"));
     }

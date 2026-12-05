@@ -5,7 +5,10 @@ import secrets
 import time
 from urllib.parse import quote, unquote, urljoin, urlsplit, urlunsplit
 
-from aiohttp import ClientError, ClientSession, ClientTimeout, CookieJar, TCPConnector, TraceConfig, WSMsgType, web
+from aiohttp import (
+    ClientConnectorCertificateError, ClientError, ClientSession, ClientTimeout, CookieJar,
+    TCPConnector, TraceConfig, WSMsgType, web,
+)
 
 
 MAX_REQUEST_SIZE = 16 * 1024 * 1024
@@ -165,6 +168,8 @@ class ProxySession:
                         headers=response_headers,
                         content_type="application/octet-stream",
                     )
+            except ClientConnectorCertificateError:
+                raise web.HTTPBadGateway(headers={"X-HANM-Error": "device-certificate"}) from None
             except (ClientError, asyncio.TimeoutError):
                 raise web.HTTPBadGateway() from None
 

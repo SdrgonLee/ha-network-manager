@@ -5,12 +5,12 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Network Manager</title>
   <link rel="stylesheet" href="./mdi/css/materialdesignicons.min.css">
-  <link rel="stylesheet" href="./style.css">
-  <script type="module" src="./app.js"></script>
+  <link rel="stylesheet" href="./style.css?v=0.3.1">
+  <script type="module" src="./app.js?v=0.3.1"></script>
 </head>
 <body>
-  <main>
-    <header>
+  <main id="app">
+    <header id="app-header">
       <h1>Network Manager</h1>
       <select id="language" aria-label="Language">
         <option value="en">English</option>
@@ -24,17 +24,18 @@
     </section>
     <section id="viewer" hidden>
       <div class="toolbar">
-        <button id="leave" type="button" data-label="devices">Devices</button>
+        <button id="leave" type="button"><span class="mdi mdi-view-grid-outline" aria-hidden="true"></span><span class="leave-label" data-label="devices">Devices</span></button>
         <h2 id="device-name"></h2>
-        <button id="switch-browser" type="button" data-label="browser" hidden>Browser Mode</button>
         <div class="controls">
           <button type="button" data-key="back"><span class="mdi mdi-arrow-left" aria-hidden="true"></span></button>
           <button type="button" data-key="forward"><span class="mdi mdi-arrow-right" aria-hidden="true"></span></button>
           <button type="button" data-key="refresh"><span class="mdi mdi-refresh" aria-hidden="true"></span></button>
           <button type="button" id="keyboard" aria-controls="keyboard-panel" aria-expanded="false"><span class="mdi mdi-keyboard-outline" aria-hidden="true"></span></button>
+          <button type="button" id="switch-browser" hidden><span class="mdi mdi-monitor-arrow-down" aria-hidden="true"></span></button>
           <button type="button" id="fullscreen"><span class="mdi mdi-fullscreen" aria-hidden="true"></span></button>
         </div>
       </div>
+      <p id="viewer-status" class="notice" role="status" hidden></p>
       <p id="tls-warning" class="notice warning" data-label="tls" hidden></p>
       <p id="proxy-warning" class="notice warning" data-label="proxyNotice" hidden></p>
       <div id="keyboard-panel" hidden>

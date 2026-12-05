@@ -192,8 +192,9 @@ class ReverseProxyTests(unittest.IsolatedAsyncioTestCase):
                         request.content.iter_chunked.return_value = stream
                         try:
                             if verify_ssl:
-                                with self.assertRaises(web.HTTPBadGateway):
+                                with self.assertRaises(web.HTTPBadGateway) as failure:
                                     await session.request(request)
+                                self.assertEqual(failure.exception.headers["X-HANM-Error"], "device-certificate")
                             else:
                                 self.assertEqual((await session.request(request)).body, b"fixture")
                         finally:

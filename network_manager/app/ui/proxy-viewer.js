@@ -14,6 +14,7 @@ const validPath = (path) => typeof path === "string" && path.length <= 4096
 
 export function openProxyViewer(screen, session, showStatus, expired) {
   let port;
+  let loadTimer;
   let requests;
   let paths = [""];
   let position = 0;
@@ -21,6 +22,7 @@ export function openProxyViewer(screen, session, showStatus, expired) {
   const storage = {localStorage: [], sessionStorage: []};
 
   function close() {
+    clearTimeout(loadTimer);
     port?.close();
     port = undefined;
     requests?.abort();
@@ -39,7 +41,9 @@ export function openProxyViewer(screen, session, showStatus, expired) {
     const channel = new MessageChannel();
     const current = port = channel.port1;
     const abort = requests = new AbortController();
-    showStatus("connecting");
+    let relayError;
+    showStatus("proxyLoading");
+    loadTimer = setTimeout(() => showStatus("proxyError"), 25000);
     frame.addEventListener("load", () => {
       if (port !== current) return;
       frame.contentWindow.postMessage({type: "hanm-proxy-init", origin: session.origin, storage, ...navigation}, "*", [channel.port2]);
@@ -47,10 +51,12 @@ export function openProxyViewer(screen, session, showStatus, expired) {
     current.onmessage = async ({data}) => {
       if (port !== current || !data || typeof data !== "object") return;
       if (data.type === "ready" && validPath(data.path)) {
+        clearTimeout(loadTimer);
         paths[position] = data.path;
         showStatus();
-      } else if (data.type === "error") {
-        showStatus("proxyError");
+      } else if (data.type === "error" || data.type === "unsupported") {
+        clearTimeout(loadTimer);
+        showStatus(relayError || (data.type === "unsupported" ? "proxyUnsupported" : "proxyError"));
       } else if (data.type === "storage" && ["localStorage", "sessionStorage"].includes(data.name)) {
         const entries = data.entries;
         if (Array.isArray(entries) && entries.length <= 128 && entries.every((entry) => Array.isArray(entry)
@@ -116,6 +122,7 @@ export function openProxyViewer(screen, session, showStatus, expired) {
             if (port === current) expired();
             return;
           }
+          if (response.headers.get("X-HANM-Error") === "device-certificate") relayError = "proxyCertificate";
           if (!response.ok || !response.headers.has("X-HANM-Status")) throw new Error();
           reply.status = Number(response.headers.get("X-HANM-Status"));
           reply.contentType = response.headers.get("X-HANM-Content-Type") || "";

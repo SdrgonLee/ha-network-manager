@@ -221,6 +221,14 @@ function revokeAssets() {
   assets.clear();
 }
 
+function hasPageContent() {
+  return [...document.body.childNodes].some((node) => {
+    if (node.nodeType === Node.TEXT_NODE) return !!node.textContent.trim();
+    if (!(node instanceof Element) || node.matches("script,style,link,template,noscript")) return false;
+    return node.getBoundingClientRect().height > 0;
+  });
+}
+
 async function asset(value, base, kind) {
   if (/^(?:data:|blob:)/i.test(value)) return value;
   const path = localPath(value, base);
@@ -260,7 +268,8 @@ async function loadResource(node, base) {
   if (node.hasAttribute("style")) node.setAttribute("style", await rewriteCss(node.getAttribute("style"), base));
 }
 
-async function render(path, method = "GET", headers = {}, body) {
+async function render(path, method = "GET", headers = {}, body, refreshes = 0) {
+  if (refreshes > 10) throw new TypeError("Too many page redirects");
   revokeAssets();
   const response = await responseFor(path, method, headers, body);
   const type = (response.contentType || "").toLowerCase();
@@ -281,6 +290,18 @@ async function render(path, method = "GET", headers = {}, body) {
   const baseElement = parsed.querySelector("base[href]");
   let base = response.path || path;
   try { if (baseElement) base = localPath(baseElement.getAttribute("href"), base); } catch {}
+  const refresh = parsed.querySelector('meta[http-equiv="refresh" i]')?.content;
+  const redirect = refresh?.match(/^\s*0(?:\.0+)?\s*;\s*url\s*=\s*(.*?)\s*$/i)?.[1];
+  // Older device entry pages can consist of a single literal location assignment.
+  const scriptRedirect = html.match(/^\s*<script\b[^>]*>\s*(?:(?:window|top|self)\.)?location(?:\.href)?\s*=\s*(["'])([^"'\\]+)\1\s*;?\s*<\/script>\s*$/i)?.[2];
+  if (redirect || scriptRedirect) {
+    const destination = (redirect || scriptRedirect).replace(/^(["'])(.*)\1$/, "$2");
+    return render(localPath(destination, base), "GET", {}, undefined, refreshes + 1);
+  }
+  if (parsed.body?.tagName === "FRAMESET") {
+    send("unsupported");
+    return;
+  }
   parsed.querySelectorAll("base, meta[http-equiv], iframe, frame, object, embed").forEach((node) => node.remove());
 
   for (const node of parsed.querySelectorAll("link[rel~='stylesheet']")) {
@@ -327,7 +348,23 @@ async function render(path, method = "GET", headers = {}, body) {
   document.addEventListener("submit", submitForm);
   document.dispatchEvent(new Event("DOMContentLoaded", {bubbles: true}));
   window.dispatchEvent(new Event("load"));
-  send("ready", { path: response.path || path, title: document.title });
+  const ready = () => send("ready", { path: response.path || path, title: document.title });
+  if (hasPageContent()) {
+    ready();
+  } else {
+    const observer = new MutationObserver(() => {
+      if (!hasPageContent()) return;
+      clearTimeout(timeout);
+      observer.disconnect();
+      ready();
+    });
+    const timeout = setTimeout(() => {
+      observer.disconnect();
+      if (hasPageContent()) ready();
+      else send("unsupported");
+    }, 5000);
+    observer.observe(document.body, {childList: true, subtree: true, attributes: true, characterData: true});
+  }
 }
 
 function navigateLink(event) {
