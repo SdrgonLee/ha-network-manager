@@ -1,5 +1,6 @@
 :root {
   color-scheme: light dark;
+  --device-color-scheme: light;
   --canvas: #f3f6f9;
   --surface: #fff;
   --text: #202831;
@@ -13,6 +14,7 @@
 
 @media (prefers-color-scheme: dark) {
   :root {
+    --device-color-scheme: dark;
     --canvas: #15191e;
     --surface: #20262d;
     --text: #eef3f7;
@@ -148,7 +150,7 @@ button:disabled { opacity: .55; cursor: wait; }
 }
 #screen > div { flex: 1; min-width: 0; min-height: 0; }
 #screen.proxy { touch-action: auto; background: var(--surface); }
-#screen iframe { flex: 1; min-width: 0; border: 0; }
+#screen.proxy iframe { flex: 1; min-width: 0; border: 0; color-scheme: var(--device-color-scheme); }
 @media (hover: none) and (pointer: coarse) {
   #screen canvas { cursor: none !important; }
   /* noVNC appends its fallback cursor canvas directly to the body. */

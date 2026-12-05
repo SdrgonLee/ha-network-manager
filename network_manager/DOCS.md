@@ -49,6 +49,8 @@ Android 뒤로가기는 Proxy Mode에서 장비의 이전 페이지로 이동합
 
 같은 장비의 ES 모듈은 정적 가져오기와 문자열 리터럴 `import()`를 지원합니다. 모듈 주소 분석에 [es-module-lexer 1.7.0 (MIT)](app/assets/es-module-lexer-LICENSE.txt)을 포함합니다. `EventSource`는 등록 장비의 `/events` 경로만 중계합니다.
 
+Proxy Mode는 Ingress 화면의 밝은 모드와 어두운 모드 설정을 장비 화면의 `prefers-color-scheme`에 전달합니다. SMLIGHT처럼 자체 테마 설정을 사용하는 장비는 장비 화면에서 테마를 선택합니다.
+
 HTTP Basic·Digest 인증 팝업, JavaScript의 `document.cookie`로만 발급하는 로그인, 동기 XHR, 실행 중 계산되는 모듈 주소, 중첩 프레임, 스크립트의 `location` 변경 및 동적으로 삽입되는 일부 리소스는 Browser Mode가 필요할 수 있습니다. SMLIGHT 자체 로그인이 켜져 있으면 Browser Mode를 사용합니다. SMLIGHT에서 외부 서버가 제공하는 언어를 선택했으면 펌웨어가 내장 영어로 표시할 수 있으며, 별도 SVG 파일을 참조하는 아이콘은 일부 보이지 않을 수 있습니다. 장비와 펌웨어별 호환성은 실제 화면에서 확인합니다.
 
 ## 보안 경계

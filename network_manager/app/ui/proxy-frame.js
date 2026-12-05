@@ -540,6 +540,7 @@ async function render(path, method = "GET", headers = {}, body, refreshes = 0) {
       const sheet = await responseFor(localPath(node.getAttribute("href"), base));
       const style = parsed.createElement("style");
       style.textContent = decodeText(sheet);
+      style.media = node.media;
       style.dataset.hanmStylesheet = sheet.path || base;
       node.replaceWith(style);
     } catch { node.remove(); }
