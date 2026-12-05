@@ -1,5 +1,5 @@
 name: HA Network Manager
-version: "0.3.1"
+version: "0.3.2"
 slug: network_manager
 description: Open registered LAN management pages from Home Assistant Ingress.
 arch:
@@ -31,5 +31,6 @@ schema:
       icon: "str?"
       verify_ssl: "bool?"
       mode: "list(browser|proxy)?"
+      proxy_cert_sha256: "str?"
   ha_host_ips:
     - str

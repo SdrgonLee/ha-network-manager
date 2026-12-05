@@ -1,5 +1,6 @@
 import asyncio
 import gzip
+import hashlib
 from ipaddress import ip_address
 from pathlib import Path
 import shutil
@@ -66,6 +67,16 @@ class ConfigTests(unittest.TestCase):
                 load_devices({"ha_host_ips": ["192.168.90.10"], "devices": [{"name": "Device", "url": url}]})
         with self.assertRaises(ValueError):
             load_devices({"devices": [{"name": "Device", "url": "http://192.168.90.20"}]})
+
+    def test_proxy_certificate_fingerprint_config(self):
+        options = {"ha_host_ips": ["192.168.90.10"], "devices": [{
+            "name": "Device", "url": "https://192.168.90.20", "mode": "proxy", "proxy_cert_sha256": "aB" * 32,
+        }]}
+        device, = load_devices(options)
+        self.assertEqual(device.proxy_cert_sha256, b"\xab" * 32)
+        options["devices"][0]["verify_ssl"] = False
+        with self.assertRaises(ValueError):
+            load_devices(options)
 
 
 class IngressTests(unittest.IsolatedAsyncioTestCase):
@@ -177,13 +188,16 @@ class ReverseProxyTests(unittest.IsolatedAsyncioTestCase):
             ], check=True, capture_output=True)
             context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
             context.load_cert_chain(cert, key)
+            fingerprint = hashlib.sha256(ssl.PEM_cert_to_DER_cert(Path(cert).read_text(encoding="ascii"))).digest()
             target = TestServer(server, scheme="https")
             await target.start_server(ssl=context)
             try:
-                for verify_ssl in (True, False):
-                    with self.subTest(verify_ssl=verify_ssl):
+                for verify_ssl, pin, accepted in (
+                    (True, None, False), (True, fingerprint, True), (True, b"\0" * 32, False), (False, None, True),
+                ):
+                    with self.subTest(verify_ssl=verify_ssl, pinned=bool(pin), accepted=accepted):
                         device = Device("Mock TLS", str(target.make_url("/")), ip_address("127.0.0.1"), target.port,
-                                        "mdi:lan", verify_ssl, "proxy")
+                                        "mdi:lan", verify_ssl, "proxy", pin)
                         session = ProxySession(OWNER_ID, device, 0)
                         await session.start()
                         request = Mock(headers=CIMultiDict())
@@ -191,7 +205,7 @@ class ReverseProxyTests(unittest.IsolatedAsyncioTestCase):
                         stream.__aiter__.return_value = []
                         request.content.iter_chunked.return_value = stream
                         try:
-                            if verify_ssl:
+                            if not accepted:
                                 with self.assertRaises(web.HTTPBadGateway) as failure:
                                     await session.request(request)
                                 self.assertEqual(failure.exception.headers["X-HANM-Error"], "device-certificate")

@@ -1,5 +1,6 @@
 const requests = new Map();
 const sockets = new Map();
+const frameDirectory = new URL(".", location.href);
 let nextRequest = 0;
 let port;
 let currentPath = "/";
@@ -29,7 +30,11 @@ async function request(path, method = "GET", headers = {}, body) {
 
 function localPath(value, base = currentPath) {
   const origin = deviceOrigin || "https://device.invalid";
-  const url = new URL(value, `${origin}${base}`);
+  let url = new URL(value, `${origin}${base}`);
+  if (url.origin === frameDirectory.origin && url.pathname.startsWith(frameDirectory.pathname) && !url.username && !url.password) {
+    const relative = url.pathname.slice(frameDirectory.pathname.length) + url.search;
+    url = new URL(`./${relative}`, `${origin}${base}`);
+  }
   if (url.origin !== origin || url.username || url.password) throw new TypeError("External device URL blocked");
   return `${url.pathname}${url.search}`;
 }
@@ -235,11 +240,39 @@ async function asset(value, base, kind) {
   const key = `${kind}:${path}`;
   if (assets.has(key)) return assets.get(key);
   const response = await responseFor(path);
+  if (response.status < 200 || response.status >= 300) throw new TypeError("Device resource unavailable");
   const blob = new Blob([response.body], { type: response.contentType || "application/octet-stream" });
   const url = URL.createObjectURL(blob);
   assets.set(key, url);
   return url;
 }
+
+// Script loaders can append their element before the upstream resource has arrived.
+const scriptSource = Object.getOwnPropertyDescriptor(HTMLScriptElement.prototype, "src");
+const scriptLoads = new WeakMap();
+Object.defineProperty(HTMLScriptElement.prototype, "src", {
+  ...scriptSource,
+  get() { return scriptLoads.get(this)?.source ?? scriptSource.get.call(this); },
+  set(value) {
+    const source = String(value);
+    scriptLoads.delete(this);
+    if (!deviceOrigin || !source || source.startsWith("blob:")) {
+      scriptSource.set.call(this, value);
+      return;
+    }
+    const load = {source};
+    scriptLoads.set(this, load);
+    asset(source, currentPath, "script").then((url) => {
+      if (scriptLoads.get(this) !== load) return;
+      scriptSource.set.call(this, url);
+      scriptLoads.delete(this);
+    }).catch(() => {
+      if (scriptLoads.get(this) !== load) return;
+      scriptLoads.delete(this);
+      this.dispatchEvent(new Event("error"));
+    });
+  },
+});
 
 async function rewriteCss(css, base) {
   const urls = [...css.matchAll(/url\(\s*(?:"([^"]*)"|'([^']*)'|([^)]*))\s*\)/gi)];

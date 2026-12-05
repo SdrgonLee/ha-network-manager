@@ -7,7 +7,7 @@ from urllib.parse import quote, unquote, urljoin, urlsplit, urlunsplit
 
 from aiohttp import (
     ClientConnectorCertificateError, ClientError, ClientSession, ClientTimeout, CookieJar,
-    TCPConnector, TraceConfig, WSMsgType, web,
+    Fingerprint, ServerFingerprintMismatch, TCPConnector, TraceConfig, WSMsgType, web,
 )
 
 
@@ -57,6 +57,7 @@ class ProxySession:
         self.expires = self.activity + 1800
         self.origin = urlsplit(device.url)
         self.origin_url = f"{self.origin.scheme}://{self.origin.netloc}"
+        self.tls = Fingerprint(device.proxy_cert_sha256) if device.proxy_cert_sha256 else device.verify_ssl
         self.client = None
         self.monitor = None
         self.requests = asyncio.Semaphore(8)
@@ -126,7 +127,7 @@ class ProxySession:
                     data=bytes(body) if body else None,
                     headers=headers,
                     allow_redirects=False,
-                    ssl=self.device.verify_ssl,
+                    ssl=self.tls,
                     max_line_size=8190,
                     max_field_size=8190,
                 ) as upstream:
@@ -168,7 +169,7 @@ class ProxySession:
                         headers=response_headers,
                         content_type="application/octet-stream",
                     )
-            except ClientConnectorCertificateError:
+            except (ClientConnectorCertificateError, ServerFingerprintMismatch):
                 raise web.HTTPBadGateway(headers={"X-HANM-Error": "device-certificate"}) from None
             except (ClientError, asyncio.TimeoutError):
                 raise web.HTTPBadGateway() from None
@@ -181,7 +182,7 @@ class ProxySession:
         try:
             async with asyncio.timeout(lease):
                 async with self.client.ws_connect(
-                    target, protocols=protocols, origin=self.origin_url, ssl=self.device.verify_ssl,
+                    target, protocols=protocols, origin=self.origin_url, ssl=self.tls,
                     max_msg_size=1048576, heartbeat=30,
                 ) as upstream:
                     await ws.send_json({"protocol": upstream.protocol or ""})

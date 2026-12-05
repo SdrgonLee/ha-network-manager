@@ -19,6 +19,7 @@ class Device:
     icon: str
     verify_ssl: bool
     mode: str = "browser"
+    proxy_cert_sha256: bytes | None = None
 
 
 def supervisor_owner(peer, headers) -> str | None:
@@ -59,6 +60,7 @@ def load_devices(options: dict) -> tuple[Device, ...]:
             icon = entry.get("icon", "mdi:lan")
             verify_ssl = entry.get("verify_ssl", True)
             mode = entry.get("mode", "browser")
+            fingerprint = entry.get("proxy_cert_sha256")
             if not isinstance(url, str) or any(c.isspace() or ord(c) < 32 or c == "\\" for c in url):
                 raise ValueError
             location = urlsplit(url)
@@ -73,6 +75,11 @@ def load_devices(options: dict) -> tuple[Device, ...]:
                 or address in blocked_addresses or any(address in network for network in HA_NETWORKS)
             ):
                 raise ValueError
+            if fingerprint is not None and (
+                location.scheme != "https" or not verify_ssl
+                or not isinstance(fingerprint, str) or not re.fullmatch(r"[a-fA-F0-9]{64}", fingerprint)
+            ):
+                raise ValueError
             port = location.port or (443 if location.scheme == "https" else 80)
             host = str(address) if address.version == 4 else f"[{address}]"
             if location.port is not None:
@@ -80,5 +87,6 @@ def load_devices(options: dict) -> tuple[Device, ...]:
             url = urlunsplit((location.scheme, host, location.path or "/", location.query, location.fragment))
         except (AttributeError, KeyError, ValueError) as error:
             raise ValueError(f"invalid device configuration at row {index}") from error
-        devices.append(Device(name, url, address, port, icon, verify_ssl, mode))
+        devices.append(Device(name, url, address, port, icon, verify_ssl, mode,
+                              bytes.fromhex(fingerprint) if fingerprint else None))
     return tuple(devices)
