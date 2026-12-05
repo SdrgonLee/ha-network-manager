@@ -1,0 +1,418 @@
+const requests = new Map();
+const sockets = new Map();
+let nextRequest = 0;
+let port;
+let currentPath = "/";
+let deviceOrigin;
+const assets = new Map();
+
+function send(type, data = {}) {
+  port.postMessage({ type, ...data });
+}
+
+async function request(path, method = "GET", headers = {}, body) {
+  const forwarded = new Headers(headers);
+  let bytes;
+  if (body != null) {
+    const payload = new Response(body);
+    if (payload.headers.has("Content-Type") && !forwarded.has("Content-Type")) {
+      forwarded.set("Content-Type", payload.headers.get("Content-Type"));
+    }
+    bytes = await payload.arrayBuffer();
+  }
+  const id = ++nextRequest;
+  return new Promise((resolve) => {
+    requests.set(id, resolve);
+    port.postMessage({type: "request", id, path, method, headers: Object.fromEntries(forwarded), body: bytes}, bytes ? [bytes] : []);
+  });
+}
+
+function localPath(value, base = currentPath) {
+  const origin = deviceOrigin || "https://device.invalid";
+  const url = new URL(value, `${origin}${base}`);
+  if (url.origin !== origin || url.username || url.password) throw new TypeError("External device URL blocked");
+  return `${url.pathname}${url.search}`;
+}
+
+async function responseFor(path, method = "GET", headers, body, redirects = 0) {
+  if (redirects > 10) throw new TypeError("Too many redirects");
+  const response = await request(path, method, headers, body);
+  if (response.error) throw new TypeError("Device request blocked");
+  if (response.location) {
+    const destination = localPath(response.location, response.path || path);
+    if ((response.status === 303 && method !== "HEAD") || ([301, 302].includes(response.status) && method === "POST")) {
+      return responseFor(destination, "GET", {}, undefined, redirects + 1);
+    }
+    return responseFor(destination, method, headers, body, redirects + 1);
+  }
+  return response;
+}
+
+function webResponse(response) {
+  return new Response([204, 205, 304].includes(response.status) ? null : response.body, {
+    status: response.status || 200,
+    headers: response.contentType ? { "Content-Type": response.contentType } : {},
+  });
+}
+
+function decodeText(response, html = false) {
+  const charset = /\bcharset\s*=\s*["']?([^;"'\s>]+)/i;
+  let encoding = response.contentType.match(charset)?.[1];
+  if (!encoding && html) {
+    const start = new TextDecoder().decode(new Uint8Array(response.body, 0, Math.min(1024, response.body.byteLength)));
+    encoding = start.match(/<meta\b[^>]*\bcharset\s*=\s*["']?([^;"'\s>]+)/i)?.[1];
+  }
+  try { return new TextDecoder(encoding || "utf-8").decode(response.body); }
+  catch { return new TextDecoder().decode(response.body); }
+}
+
+window.fetch = async (input, init = {}) => {
+  const source = input instanceof Request ? input : null;
+  const url = source ? source.url : input instanceof URL ? input.href : String(input);
+  const path = localPath(url);
+  const method = String(init.method || source?.method || "GET").toUpperCase();
+  const headers = new Headers(init.headers || source?.headers);
+  const body = init.body !== undefined ? init.body : source && !["GET", "HEAD"].includes(method) ? await source.arrayBuffer() : undefined;
+  const response = await responseFor(path, method, Object.fromEntries(headers), body);
+  return webResponse(response);
+};
+
+class DeviceXHR extends EventTarget {
+  constructor() {
+    super();
+    this.readyState = 0;
+    this.responseType = "";
+    this.response = null;
+    this.responseText = "";
+    this.status = 0;
+    this.statusText = "";
+    this.timeout = 0;
+    this.withCredentials = false;
+    this.upload = new EventTarget();
+    this._headers = {};
+    this._responseHeaders = {};
+    this._method = "GET";
+    this._url = "";
+  }
+  open(method, url, async = true) {
+    if (async === false) throw new DOMException("Synchronous requests are disabled", "NotSupportedError");
+    this._method = String(method).toUpperCase();
+    this._url = localPath(url);
+    this.readyState = 1;
+    this._emit("readystatechange");
+  }
+  setRequestHeader(name, value) {
+    this._headers[name.toLowerCase()] = value;
+  }
+  set onreadystatechange(callback) { this._onreadystatechange = callback; }
+  get onreadystatechange() { return this._onreadystatechange; }
+  set onload(callback) { this._onload = callback; }
+  get onload() { return this._onload; }
+  set onerror(callback) { this._onerror = callback; }
+  get onerror() { return this._onerror; }
+  set onloadend(callback) { this._onloadend = callback; }
+  get onloadend() { return this._onloadend; }
+  _emit(type) {
+    const event = new Event(type);
+    this.dispatchEvent(event);
+    this[`on${type}`]?.call(this, event);
+  }
+  getResponseHeader(name) {
+    return name.toLowerCase() === "content-type" ? this._responseHeaders["content-type"] || null : null;
+  }
+  getAllResponseHeaders() {
+    return this._responseHeaders["content-type"] ? `content-type: ${this._responseHeaders["content-type"]}\r\n` : "";
+  }
+  abort() {}
+  async send(body = null) {
+    try {
+      const response = await responseFor(this._url, this._method, this._headers, body ?? undefined);
+      this.status = response.status || 200;
+      this.statusText = "";
+      this._responseHeaders["content-type"] = response.contentType || "";
+      const bytes = response.body instanceof ArrayBuffer ? response.body : new ArrayBuffer(0);
+      if (this.responseType === "arraybuffer") this.response = bytes;
+      else if (this.responseType === "blob") this.response = new Blob([bytes], { type: response.contentType });
+      else if (this.responseType === "json") this.response = JSON.parse(new TextDecoder().decode(bytes));
+      else {
+        this.responseText = decodeText(response);
+        this.response = this.responseType === "document" ? new DOMParser().parseFromString(this.responseText, "text/html") : this.responseText;
+      }
+      this.readyState = 4;
+      this._emit("readystatechange");
+      this._emit("load");
+    } catch {
+      this._emit("error");
+    } finally {
+      this._emit("loadend");
+    }
+  }
+}
+
+window.XMLHttpRequest = DeviceXHR;
+
+class DeviceSocket extends EventTarget {
+  static CONNECTING = 0;
+  static OPEN = 1;
+  static CLOSING = 2;
+  static CLOSED = 3;
+  CONNECTING = 0;
+  OPEN = 1;
+  CLOSING = 2;
+  CLOSED = 3;
+  readyState = 0;
+  bufferedAmount = 0;
+  binaryType = "blob";
+  protocol = "";
+  extensions = "";
+
+  constructor(input, protocols = []) {
+    super();
+    const url = new URL(input, deviceOrigin + currentPath);
+    if (url.hash) throw new DOMException("Invalid WebSocket URL", "SyntaxError");
+    this.url = url.href.replace(/^http/, "ws");
+    const path = localPath(url.href.replace(/^ws/, "http"));
+    this.id = ++nextRequest;
+    sockets.set(this.id, this);
+    send("socket", {id: this.id, event: "connect", path, protocols: typeof protocols === "string" ? [protocols] : protocols});
+  }
+
+  receive(data) {
+    let event;
+    if (data.event === "open") {
+      if (this.readyState !== this.CONNECTING) return;
+      this.readyState = this.OPEN;
+      this.protocol = data.protocol;
+      event = new Event("open");
+    } else if (data.event === "message" && this.readyState === this.OPEN) {
+      const payload = data.payload instanceof ArrayBuffer && this.binaryType !== "arraybuffer" ? new Blob([data.payload]) : data.payload;
+      event = new MessageEvent("message", {data: payload});
+    } else if (data.event === "close") {
+      this.readyState = this.CLOSED;
+      sockets.delete(this.id);
+      event = new CloseEvent("close", {code: data.code, wasClean: data.wasClean});
+    } else if (data.event === "error") {
+      event = new Event("error");
+    }
+    if (event) {
+      this.dispatchEvent(event);
+      this[`on${event.type}`]?.call(this, event);
+    }
+  }
+
+  send(payload) {
+    if (this.readyState === this.CONNECTING) throw new DOMException("Connection is opening", "InvalidStateError");
+    if (this.readyState !== this.OPEN) return;
+    if (ArrayBuffer.isView(payload)) payload = payload.buffer.slice(payload.byteOffset, payload.byteOffset + payload.byteLength);
+    send("socket", {id: this.id, event: "send", payload});
+  }
+
+  close() {
+    if (this.readyState >= this.CLOSING) return;
+    this.readyState = this.CLOSING;
+    send("socket", {id: this.id, event: "close"});
+  }
+}
+
+window.WebSocket = DeviceSocket;
+
+function revokeAssets() {
+  for (const value of assets.values()) URL.revokeObjectURL(value);
+  assets.clear();
+}
+
+async function asset(value, base, kind) {
+  if (/^(?:data:|blob:)/i.test(value)) return value;
+  const path = localPath(value, base);
+  const key = `${kind}:${path}`;
+  if (assets.has(key)) return assets.get(key);
+  const response = await responseFor(path);
+  const blob = new Blob([response.body], { type: response.contentType || "application/octet-stream" });
+  const url = URL.createObjectURL(blob);
+  assets.set(key, url);
+  return url;
+}
+
+async function rewriteCss(css, base) {
+  const urls = [...css.matchAll(/url\(\s*(?:"([^"]*)"|'([^']*)'|([^)]*))\s*\)/gi)];
+  let result = css;
+  for (const match of urls) {
+    const original = match[1] ?? match[2] ?? match[3].trim();
+    if (!original || original.startsWith("#")) continue;
+    try {
+      const rewritten = await asset(original, base, "css");
+      result = result.replace(match[0], `url("${rewritten}")`);
+    } catch {
+      result = result.replace(match[0], 'url("")');
+    }
+  }
+  return result;
+}
+
+async function loadResource(node, base) {
+  for (const attr of ["src", "poster"]) {
+    if (node.hasAttribute(attr)) {
+      try { node.setAttribute(attr, await asset(node.getAttribute(attr), base, node.tagName)); }
+      catch { node.removeAttribute(attr); }
+    }
+  }
+  if (node.hasAttribute("srcset")) node.removeAttribute("srcset");
+  if (node.hasAttribute("style")) node.setAttribute("style", await rewriteCss(node.getAttribute("style"), base));
+}
+
+async function render(path, method = "GET", headers = {}, body) {
+  revokeAssets();
+  const response = await responseFor(path, method, headers, body);
+  const type = (response.contentType || "").toLowerCase();
+  if (!type.includes("text/html") && !type.includes("application/xhtml+xml")) {
+    const blob = new Blob([response.body], { type: response.contentType || "application/octet-stream" });
+    document.body.replaceChildren();
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(blob);
+    link.download = "";
+    link.textContent = "Download";
+    document.body.append(link);
+    send("ready", { path: response.path || path, title: document.title });
+    return;
+  }
+
+  const html = decodeText(response, true);
+  const parsed = new DOMParser().parseFromString(html, "text/html");
+  const baseElement = parsed.querySelector("base[href]");
+  let base = response.path || path;
+  try { if (baseElement) base = localPath(baseElement.getAttribute("href"), base); } catch {}
+  parsed.querySelectorAll("base, meta[http-equiv], iframe, frame, object, embed").forEach((node) => node.remove());
+
+  for (const node of parsed.querySelectorAll("link[rel~='stylesheet']")) {
+    try {
+      const sheet = await responseFor(localPath(node.getAttribute("href"), base));
+      const style = parsed.createElement("style");
+      style.textContent = decodeText(sheet);
+      style.dataset.hanmStylesheet = sheet.path || base;
+      node.replaceWith(style);
+    } catch { node.remove(); }
+  }
+  for (const node of parsed.querySelectorAll("style")) {
+    node.textContent = await rewriteCss(node.textContent, node.dataset.hanmStylesheet || base);
+    delete node.dataset.hanmStylesheet;
+  }
+  for (const node of parsed.querySelectorAll("img, input[type=image], video, audio, source, track, embed")) await loadResource(node, base);
+  for (const node of parsed.querySelectorAll("[style]")) await loadResource(node, base);
+
+  document.title = parsed.title;
+  document.documentElement.replaceWith(document.importNode(parsed.documentElement, true));
+  currentPath = base;
+  const scripts = [...document.querySelectorAll("script")];
+  for (const oldScript of scripts) {
+    const type = oldScript.getAttribute("type")?.toLowerCase();
+    if (type && !["text/javascript", "application/javascript", "application/ecmascript", "text/ecmascript"].includes(type)) continue;
+    const script = document.createElement("script");
+    for (const attribute of oldScript.attributes) {
+      if (attribute.name !== "src" && attribute.name !== "integrity" && attribute.name !== "nonce") script.setAttribute(attribute.name, attribute.value);
+    }
+    if (oldScript.hasAttribute("src")) {
+      try {
+        const source = await asset(oldScript.getAttribute("src"), base, "script");
+        script.src = source;
+        script.async = false;
+        await new Promise((resolve) => { script.onload = resolve; script.onerror = resolve; oldScript.replaceWith(script); });
+      } catch { oldScript.remove(); }
+    } else {
+      script.textContent = oldScript.textContent;
+      oldScript.replaceWith(script);
+    }
+  }
+
+  document.addEventListener("click", navigateLink);
+  document.addEventListener("submit", submitForm);
+  document.dispatchEvent(new Event("DOMContentLoaded", {bubbles: true}));
+  window.dispatchEvent(new Event("load"));
+  send("ready", { path: response.path || path, title: document.title });
+}
+
+function navigateLink(event) {
+  const anchor = event.target.closest?.("a[href], area[href]");
+  if (!anchor || event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+  event.preventDefault();
+  const href = anchor.getAttribute("href");
+  if (href.startsWith("#")) {
+    document.getElementById(href.slice(1))?.scrollIntoView();
+    return;
+  }
+  try { send("navigate", {path: localPath(href)}); } catch {}
+}
+
+async function submitForm(event) {
+  const form = event.target;
+  if (!(form instanceof HTMLFormElement) || event.defaultPrevented) return;
+  event.preventDefault();
+  await navigateForm(form, event.submitter);
+}
+
+async function navigateForm(form, button) {
+  try {
+    const method = (button?.getAttribute("formmethod") || form.method || "GET").toUpperCase();
+    const path = localPath(button?.getAttribute("formaction") || form.getAttribute("action") || currentPath);
+    const fields = new FormData(form, button ?? undefined);
+    if (method === "GET") {
+      send("navigate", {path: `${path.split("?")[0]}?${new URLSearchParams(fields)}`});
+    } else {
+      const encoding = button?.getAttribute("formenctype") || form.enctype;
+      const payload = new Response(encoding === "multipart/form-data" ? fields : new URLSearchParams(fields));
+      const body = await payload.arrayBuffer();
+      port.postMessage({type: "navigate", path, method, headers: {"content-type": payload.headers.get("Content-Type")}, body}, [body]);
+    }
+  } catch { send("error"); }
+}
+
+HTMLFormElement.prototype.submit = function () { void navigateForm(this); };
+
+function installStorage(name, entries) {
+  const values = new Map(entries);
+  const save = () => send("storage", {name, entries: [...values]});
+  const api = {
+    get length() { return values.size; },
+    key: (index) => [...values.keys()][index] ?? null,
+    getItem: (key) => values.get(String(key)) ?? null,
+    setItem(key, value) {
+      key = String(key);
+      value = String(value);
+      if (key.length > 4096 || value.length > 4096 || (!values.has(key) && values.size === 128)) {
+        throw new DOMException("Storage quota exceeded", "QuotaExceededError");
+      }
+      values.set(key, value);
+      save();
+    },
+    removeItem(key) { values.delete(String(key)); save(); },
+    clear() { values.clear(); save(); },
+  };
+  Object.defineProperty(window, name, {value: new Proxy(api, {
+    get: (target, key) => key in target ? target[key] : values.get(key),
+    set(target, key, value) { target.setItem(key, value); return true; },
+    deleteProperty(target, key) { target.removeItem(key); return true; },
+  })});
+}
+
+addEventListener("message", (event) => {
+  if (event.source !== parent || event.data?.type !== "hanm-proxy-init" || !event.ports[0] || port) return;
+  port = event.ports[0];
+  try {
+    deviceOrigin = new URL(event.data.origin).origin;
+  } catch {
+    send("error");
+    return;
+  }
+  port.onmessage = ({ data }) => {
+    if (data?.type === "socket") sockets.get(data.id)?.receive(data);
+    if (data?.type === "response") {
+      const pending = requests.get(data.id);
+      if (!pending) return;
+      requests.delete(data.id);
+      pending(data);
+    }
+  };
+  port.start();
+  for (const name of ["localStorage", "sessionStorage"]) installStorage(name, event.data.storage[name]);
+  render(event.data.path ?? "", event.data.method || "GET", event.data.headers || {}, event.data.body)
+    .catch(() => send("error"));
+});

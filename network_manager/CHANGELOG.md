@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.0
+
+- 등록 장비별 `mode: proxy` 옵션을 추가했습니다. 기본값은 Browser Mode입니다.
+- Proxy Mode는 장비 화면을 격리된 iframe에 표시합니다. App은 관리자별 세션을 확인하고 등록 장비로만 HTTP 및 WebSocket을 중계합니다.
+- Proxy Mode에서 입력칸을 휴대폰 브라우저가 직접 렌더링하며 Chromium과 VNC를 실행하지 않습니다. 호환성 문제가 있을 때 같은 장비를 Browser Mode로 다시 열 수 있습니다.
+
 ## 0.2.1
 
 - Browser Mode의 JPEG 전송 품질을 높이고 고밀도 터치 화면에 가로·세로 2배의 픽셀을 전달합니다.

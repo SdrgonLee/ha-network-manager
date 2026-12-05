@@ -18,6 +18,7 @@ class Device:
     port: int
     icon: str
     verify_ssl: bool
+    mode: str = "browser"
 
 
 def supervisor_owner(peer, headers) -> str | None:
@@ -57,12 +58,14 @@ def load_devices(options: dict) -> tuple[Device, ...]:
             url = entry["url"]
             icon = entry.get("icon", "mdi:lan")
             verify_ssl = entry.get("verify_ssl", True)
+            mode = entry.get("mode", "browser")
             if not isinstance(url, str) or any(c.isspace() or ord(c) < 32 or c == "\\" for c in url):
                 raise ValueError
             location = urlsplit(url)
             address = parse_address(location.hostname)
             if (
                 not name or len(name) > 120 or type(verify_ssl) is not bool
+                or mode not in ("browser", "proxy")
                 or not isinstance(icon, str) or not re.fullmatch("mdi:[a-z0-9-]{1,64}", icon)
                 or location.scheme not in ("http", "https") or "@" in location.netloc
                 or location.port == 0 or location.netloc.endswith(":")
@@ -77,5 +80,5 @@ def load_devices(options: dict) -> tuple[Device, ...]:
             url = urlunsplit((location.scheme, host, location.path or "/", location.query, location.fragment))
         except (AttributeError, KeyError, ValueError) as error:
             raise ValueError(f"invalid device configuration at row {index}") from error
-        devices.append(Device(name, url, address, port, icon, verify_ssl))
+        devices.append(Device(name, url, address, port, icon, verify_ssl, mode))
     return tuple(devices)

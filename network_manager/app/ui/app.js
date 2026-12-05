@@ -8,6 +8,8 @@ const translations = {
     expired: "The browser session has ended.", tls: "HTTPS certificate verification is disabled for this device.",
     back: "Back", forward: "Forward", refresh: "Reload", keyboard: "Keyboard",
     fullscreen: "Full screen", typing: "Remote keyboard", enter: "Enter", screen: "Remote screen",
+    proxy: "Proxy Mode", browser: "Browser Mode", proxyError: "The device page could not be loaded. Try Browser Mode.",
+    proxyNotice: "Use Proxy Mode only for trusted devices. Device scripts run in this browser.",
   },
   ko: {
     devices: "장비 목록", empty: "App 구성에서 장비를 등록하십시오.",
@@ -19,6 +21,8 @@ const translations = {
     expired: "브라우저 세션이 종료되었습니다.", tls: "이 장비의 HTTPS 인증서 검증이 꺼져 있습니다.",
     back: "뒤로", forward: "앞으로", refresh: "새로고침", keyboard: "키보드",
     fullscreen: "전체 화면", typing: "원격 키보드", enter: "Enter", screen: "원격 화면",
+    proxy: "Proxy Mode", browser: "Browser Mode", proxyError: "장비 페이지를 불러오지 못했습니다. Browser Mode를 사용하십시오.",
+    proxyNotice: "신뢰하는 장비에만 Proxy Mode를 사용하십시오. 장비 스크립트가 이 브라우저에서 실행됩니다.",
   },
 };
 
@@ -41,6 +45,8 @@ let pending = false;
 let notice;
 let lastActivity = 0;
 let reconnect;
+let proxyViewer;
+let currentDevice;
 
 function showStatus(key) {
   notice = key;
@@ -92,6 +98,9 @@ function showDevices(status) {
   ready = false;
   clearTimeout(reconnect);
   previous?.disconnect();
+  proxyViewer?.close();
+  proxyViewer = undefined;
+  currentDevice = undefined;
   screen.replaceChildren();
   token = null;
   sessionStorage.removeItem(storageKey);
@@ -140,25 +149,39 @@ function attachScreen(RFB, pixelRatio, retried = false) {
   });
 }
 
-function showViewer(device, RFB, pixelRatio) {
+async function showViewer(device, session, RFB) {
+  currentDevice = device;
+  const proxy = session.mode === "proxy";
   element("device-name").textContent = device.name;
   element("tls-warning").hidden = device.verify_ssl;
+  element("proxy-warning").hidden = !proxy;
+  element("switch-browser").hidden = !proxy;
+  keyboard.hidden = proxy;
+  screen.classList.toggle("proxy", proxy);
   lastActivity = 0;
   list.hidden = true;
   viewer.hidden = false;
   showStatus("connecting");
-  attachScreen(RFB, pixelRatio);
+  if (proxy) {
+    const {openProxyViewer} = await import("./proxy-viewer.js");
+    if (session.token === token) {
+      proxyViewer = openProxyViewer(screen, session, showStatus, () => showDevices("expired"));
+    }
+  } else {
+    attachScreen(RFB || await loadRemoteViewer(), session.pixel_ratio ?? 1);
+  }
 }
 
-async function start(device, button) {
+async function start(device, button, mode = device.mode || "browser") {
   if (pending) return;
   pending = true;
   button.disabled = true;
   showStatus("starting");
   try {
-    const RFB = await loadRemoteViewer();
+    const RFB = mode === "browser" ? await loadRemoteViewer() : undefined;
     const response = await request("session", "POST", {
       device: device.id,
+      mode,
       languages: navigator.languages,
       pixel_ratio: matchMedia("(pointer: coarse)").matches && devicePixelRatio >= 2 ? 2 : 1,
     });
@@ -169,7 +192,7 @@ async function start(device, button) {
     const session = await response.json();
     token = session.token;
     sessionStorage.setItem(storageKey, token);
-    showViewer(device, RFB, session.pixel_ratio ?? 1);
+    await showViewer(device, session, RFB);
   } catch {
     showStatus("unavailable");
   } finally {
@@ -194,7 +217,11 @@ async function load() {
       icon.setAttribute("aria-hidden", "true");
       const name = document.createElement("span");
       name.textContent = device.name;
-      button.append(icon, name);
+      const mode = document.createElement("span");
+      mode.className = "device-mode";
+      mode.dataset.label = device.mode || "browser";
+      mode.textContent = translations[language.value][mode.dataset.label];
+      button.append(icon, name, mode);
       button.addEventListener("click", () => start(device, button));
       element("devices").append(button);
     }
@@ -202,10 +229,10 @@ async function load() {
     if (token) {
       const session = await request(`session/${token}`);
       if (session.ok) {
-        const { device: id, pixel_ratio: pixelRatio = 1 } = await session.json();
-        const device = devices.find((item) => item.id === id);
+        const info = await session.json();
+        const device = devices.find((item) => item.id === info.device);
         if (device) {
-          showViewer(device, await loadRemoteViewer(), pixelRatio);
+          await showViewer(device, {...info, token});
           return;
         }
       }
@@ -216,18 +243,27 @@ async function load() {
   }
 }
 
-element("leave").addEventListener("click", async () => {
-  if (!token || pending) return;
+async function leave() {
+  if (!token || pending) return false;
   pending = true;
   element("leave").disabled = true;
   const response = await request(`session/${token}`, "DELETE").catch(() => null);
-  if (response?.ok || response?.status === 404 || response?.status === 403) {
+  const closed = response?.ok || response?.status === 404 || response?.status === 403;
+  if (closed) {
     showDevices();
   } else {
     showStatus("unavailable");
   }
   element("leave").disabled = false;
   pending = false;
+  return closed;
+}
+
+element("leave").addEventListener("click", leave);
+element("switch-browser").addEventListener("click", async (event) => {
+  const device = currentDevice;
+  const button = event.currentTarget;
+  if (device && await leave()) await start(device, button, "browser");
 });
 
 const navigation = {
@@ -237,6 +273,10 @@ const navigation = {
 };
 for (const button of document.querySelectorAll("[data-key]")) {
   button.addEventListener("click", () => {
+    if (proxyViewer) {
+      proxyViewer.navigate(button.dataset.key);
+      return;
+    }
     if (!ready) return;
     const [code, keysym] = navigation[button.dataset.key];
     if (code !== "F5") rfb.sendKey(0xffe9, "AltLeft", true);

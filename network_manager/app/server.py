@@ -13,11 +13,12 @@ import signal
 import tempfile
 import time
 
-from aiohttp import WSMsgType, web
+from aiohttp import ClientError, WSMsgType, web
 
 from desktop import DISPLAY_NUMBER
 from policy import load_devices, supervisor_owner
 from proxy import proxy_connection
+from reverse_proxy import ProxySession
 
 
 APP_DIR = Path(__file__).resolve().parent
@@ -36,10 +37,17 @@ HEADERS = {
     "X-Content-Type-Options": "nosniff",
     "Content-Security-Policy": (
         "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
-        "img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-ancestors 'self'; "
+        "img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-src 'self'; frame-ancestors 'self'; "
         "base-uri 'none'; form-action 'none'"
     ),
 }
+FRAME_POLICY = (
+    "sandbox allow-scripts allow-forms; default-src 'none'; "
+    "script-src 'unsafe-inline' 'unsafe-eval' blob:; style-src 'unsafe-inline' blob:; "
+    "img-src data: blob:; font-src data: blob:; media-src data: blob:; "
+    "connect-src 'none'; frame-src 'none'; frame-ancestors 'self'; "
+    "base-uri 'none'; form-action 'none'; webrtc 'block'"
+)
 
 
 @web.middleware
@@ -54,15 +62,30 @@ async def ingress_only(request, handler):
     return await handler(request)
 
 
-async def security_headers(_request, response):
+async def security_headers(request, response):
     response.headers.update(HEADERS)
+    if request.match_info.handler is proxy_frame and response.status == 200:
+        response.headers["Content-Security-Policy"] = FRAME_POLICY
+        response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=(), display-capture=()"
 
 
 async def static_ui(request):
     return web.FileResponse(UI_DIR / request.match_info.get("filename", "index.html"))
 
 
+async def proxy_frame(_request):
+    script = (UI_DIR / "proxy-frame.js").read_text(encoding="utf-8")
+    return web.Response(
+        text='<!doctype html><html><head><meta charset="utf-8">'
+        '<meta name="viewport" content="width=device-width, initial-scale=1">'
+        f"<script>{script}</script></head><body></body></html>",
+        content_type="text/html",
+    )
+
+
 class Session:
+    mode = "browser"
+
     def __init__(self, owner, device, device_id, languages="", pixel_ratio=1):
         self.owner = owner
         self.device = device
@@ -149,16 +172,21 @@ class NetworkManager:
         self.session = None
         self.lock = asyncio.Lock()
 
-    def owned_session(self, request):
+    def owned_session(self, request, token=None):
         session = self.session
-        if not session or session.owner != request[OWNER] or session.token != request.match_info["token"]:
+        if token is None:
+            token = request.match_info.get("token")
+        if not session or session.owner != request[OWNER] or session.token != token:
+            raise web.HTTPNotFound()
+        if session.mode == "proxy" and time.monotonic() >= session.expires:
             raise web.HTTPNotFound()
         return session
 
     async def device_list(self, _request):
         return web.json_response({
             "devices": [
-                {"id": index, "name": device.name, "icon": device.icon, "verify_ssl": device.verify_ssl}
+                {"id": index, "name": device.name, "icon": device.icon,
+                 "verify_ssl": device.verify_ssl, "mode": device.mode}
                 for index, device in enumerate(self.devices)
             ],
             "config_error": bool(self.config_error),
@@ -169,6 +197,10 @@ class NetworkManager:
             body = await request.json()
             device_id = body["device"]
             if type(device_id) is not int or not 0 <= device_id < len(self.devices):
+                raise ValueError
+            device = self.devices[device_id]
+            mode = body.get("mode", device.mode)
+            if mode not in ("browser", device.mode):
                 raise ValueError
         except (KeyError, TypeError, ValueError):
             raise web.HTTPBadRequest() from None
@@ -184,7 +216,10 @@ class NetworkManager:
         async with self.lock:
             if self.session:
                 raise web.HTTPConflict()
-            session = Session(request[OWNER], self.devices[device_id], device_id, accept_languages, pixel_ratio)
+            session = (
+                ProxySession(request[OWNER], device, device_id) if mode == "proxy"
+                else Session(request[OWNER], device, device_id, accept_languages, pixel_ratio)
+            )
             try:
                 await session.start()
             except (OSError, RuntimeError) as error:
@@ -197,10 +232,14 @@ class NetworkManager:
                 raise
             self.session = session
             session.monitor = asyncio.create_task(self.monitor(session))
-        return web.json_response({"token": session.token, "device": device_id, "pixel_ratio": session.pixel_ratio}, status=201)
+        return web.json_response(self.session_info(session) | {"token": session.token}, status=201)
 
     async def monitor(self, session):
-        while session.process.returncode is None and time.monotonic() - session.activity < IDLE_SECONDS:
+        while time.monotonic() - session.activity < IDLE_SECONDS:
+            if session.mode == "browser" and session.process.returncode is not None:
+                break
+            if session.mode == "proxy" and time.monotonic() >= session.expires:
+                break
             await asyncio.sleep(1)
         async with self.lock:
             if self.session is session:
@@ -211,8 +250,46 @@ class NetworkManager:
         await session.stop()
 
     async def status(self, request):
-        session = self.owned_session(request)
-        return web.json_response({"device": session.device_id, "pixel_ratio": session.pixel_ratio})
+        return web.json_response(self.session_info(self.owned_session(request)))
+
+    def session_info(self, session):
+        info = {"device": session.device_id, "mode": session.mode, "pixel_ratio": session.pixel_ratio}
+        if session.mode == "proxy":
+            info["origin"] = session.origin_url
+        return info
+
+    async def relay(self, request):
+        session = self.owned_session(request, request.headers.get("X-HANM-Session"))
+        if session.mode != "proxy":
+            raise web.HTTPNotFound()
+        return await session.request(request)
+
+    async def relay_socket(self, request):
+        ws = web.WebSocketResponse(heartbeat=25, max_msg_size=1048576, compress=False)
+        await ws.prepare(request)
+        try:
+            async with asyncio.timeout(5):
+                message = await ws.receive()
+            if message.type is not WSMsgType.TEXT:
+                raise ValueError
+            data = json.loads(message.data)
+            token, path, protocols = data["token"], data["path"], data["protocols"]
+            if (
+                not isinstance(token, str) or not isinstance(path, str) or len(path) > 4096
+                or not isinstance(protocols, list) or len(protocols) > 8
+                or not all(isinstance(value, str) and re.fullmatch(r"[!#$%&'*+.^_`|~0-9a-zA-Z-]{1,64}", value) for value in protocols)
+            ):
+                raise ValueError
+            session = self.owned_session(request, token)
+            if session.mode != "proxy":
+                raise web.HTTPNotFound()
+            await session.websocket(ws, path, protocols, SCREEN_LEASE)
+        except (ClientError, OSError, ValueError, TypeError, KeyError, TimeoutError, web.HTTPException):
+            await ws.close(code=1008)
+        finally:
+            if not ws.closed:
+                await ws.close(code=1000)
+        return ws
 
     async def activity(self, request):
         self.owned_session(request).activity = time.monotonic()
@@ -226,6 +303,8 @@ class NetworkManager:
 
     async def screen(self, request):
         session = self.owned_session(request)
+        if session.mode != "browser":
+            raise web.HTTPNotFound()
         ws = web.WebSocketResponse(heartbeat=25, max_msg_size=65536, compress=False)
         if not ws.can_prepare(request).ok:
             raise web.HTTPBadRequest()
@@ -284,13 +363,16 @@ def build_app(devices, config_error=False, *, novnc_dir=NOVNC_DIR, mdi_dir=MDI_D
     app.on_shutdown.append(manager.shutdown)
     app.add_routes([
         web.get("/", static_ui),
-        web.get("/{filename:app[.]js|style[.]css}", static_ui),
+        web.get("/{filename:app[.]js|style[.]css|proxy-viewer[.]js}", static_ui),
+        web.get("/proxy-frame.html", proxy_frame),
         web.get("/api/devices", manager.device_list),
         web.post("/api/session", manager.start),
         web.get("/api/session/{token}", manager.status),
         web.post("/api/session/{token}/activity", manager.activity),
         web.delete("/api/session/{token}", manager.end),
         web.get("/api/session/{token}/screen", manager.screen),
+        web.post("/api/relay", manager.relay),
+        web.get("/api/relay/socket", manager.relay_socket),
         web.static("/novnc/core", novnc_dir / "core"),
         web.static("/novnc/vendor", novnc_dir / "vendor"),
         web.static("/mdi", mdi_dir),

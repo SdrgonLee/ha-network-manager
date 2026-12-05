@@ -26,6 +26,7 @@
       <div class="toolbar">
         <button id="leave" type="button" data-label="devices">Devices</button>
         <h2 id="device-name"></h2>
+        <button id="switch-browser" type="button" data-label="browser" hidden>Browser Mode</button>
         <div class="controls">
           <button type="button" data-key="back"><span class="mdi mdi-arrow-left" aria-hidden="true"></span></button>
           <button type="button" data-key="forward"><span class="mdi mdi-arrow-right" aria-hidden="true"></span></button>
@@ -35,6 +36,7 @@
         </div>
       </div>
       <p id="tls-warning" class="notice warning" data-label="tls" hidden></p>
+      <p id="proxy-warning" class="notice warning" data-label="proxyNotice" hidden></p>
       <div id="keyboard-panel" hidden>
         <label for="typing" data-label="typing">Remote keyboard</label>
         <input id="typing" type="password" autocomplete="off" autocapitalize="off" spellcheck="false">

@@ -16,10 +16,12 @@ devices:
   - name: NAS
     url: https://192.168.90.20:5001/manage/
     icon: mdi:nas
+    mode: proxy
     verify_ssl: true
 ```
 
 - `name`과 `url`은 필수입니다. `icon`의 기본값은 `mdi:lan`, `verify_ssl`의 기본값은 `true`입니다.
+- `mode`는 `browser` 또는 `proxy`입니다. 생략하면 Browser Mode를 사용합니다. Proxy Mode는 신뢰하는 장비에만 지정합니다.
 - RFC 1918 IPv4 및 `fd00::/8` IPv6 리터럴, HTTP/HTTPS, 사용자 지정 포트와 하위 경로를 지원합니다. IPv6 URL에서는 리터럴을 대괄호로 감쌉니다.
 - 같은 장비가 다른 포트 또는 이름으로 리다이렉션하면 브라우저에서 해당 요청이 차단됩니다. 예를 들어 HTTP에서 HTTPS로 이동하는 장비는 최종 HTTPS URL을 등록합니다. 외부 스크립트, 클라우드 로그인, 외부 CAPTCHA 서버에 의존하는 장비는 일부 기능이 동작하지 않을 수 있습니다.
 - HTTPS는 Chromium 인증서 검증을 사용합니다. 자체 서명 인증서나 IP가 인증서에 포함되지 않은 장비에서는 해당 장비의 `verify_ssl: false`로 예외를 지정할 수 있습니다. 이 경우 연결 대상의 신원을 인증할 수 없다는 경고를 화면에 표시합니다.
@@ -34,17 +36,21 @@ HA 관리자 계정으로 로그인해 **웹 UI 열기**를 선택합니다. 장
 
 ## 접속 방식
 
-등록한 장비는 Browser Mode에서 열립니다. 고밀도 터치 화면에는 가로·세로 최대 2배의 픽셀을 전송하므로 화면을 갱신할 때 전송량이 늘어날 수 있습니다. 앱의 키보드 버튼으로 모바일 키보드를 열면 장비 화면에서 입력칸을 바꿔도 열린 키보드를 계속 사용할 수 있습니다. 장비의 입력칸을 직접 터치해 키보드를 자동으로 여는 동작은 원격 화면이 입력 포커스 정보를 전달하지 않아 지원하지 않습니다.
+**Browser Mode**에서는 격리된 Chromium이 화면을 전송합니다. 고밀도 터치 화면에는 가로·세로 최대 2배의 픽셀을 전송합니다. 모바일에서 장비 입력칸을 선택한 뒤 App의 키보드 버튼으로 키보드를 엽니다.
 
-Proxy Mode 검토에 참고한 `ha-local-web-ui`는 MIT 라이선스의 HA Core 통합입니다. HA WebSocket에서 세션을 발급하고, Opaque Origin 프레임에서 URL 재작성과 네트워크 요청 중계를 적용합니다. 이 App의 사용자 확인은 Supervisor Ingress를 거치며 장비 스크립트의 직접 네트워크 연결까지 차단해야 합니다. [참고 프로젝트 라이선스](https://github.com/ashald/ha-local-web-ui/blob/main/LICENSE) · [세션 발급](https://github.com/ashald/ha-local-web-ui/blob/main/custom_components/local_web_ui/websocket.py#L122) · [요청 재작성](https://github.com/ashald/ha-local-web-ui/blob/main/custom_components/local_web_ui/inject.js#L32)
+**Proxy Mode**에서는 접속 기기의 브라우저가 장비 페이지와 입력 필드를 렌더링합니다. Chromium과 VNC는 실행하지 않습니다. 장비 구성에서 `mode: proxy`를 지정하고 App을 다시 시작한 뒤 접속합니다. 페이지 호환성에 문제가 있으면 장비 화면 상단에서 **Browser Mode**를 선택합니다. 이 선택은 현재 접속에만 적용됩니다.
 
-로컬 Chrome 모의 페이지에서 Opaque Origin과 CSP를 적용하자 부모 DOM 접근, 직접 Fetch, 지정된 프레임 경로 밖으로의 탐색이 차단됐습니다. WebRTC 트래픽은 미등록 UDP 포트에 도달했고, 테스트한 브라우저는 CSP의 `webrtc 'block'` 지시문을 인식하지 못했습니다. 이 결과에 따라 Proxy Mode는 보류합니다. [CSP Level 3 WebRTC 통합 초안](https://w3c.github.io/webappsec-csp/#webrtc-integration)
+같은 등록 Origin의 일반 폼, 고전 JavaScript, CSS, Fetch, 비동기 XHR, WebSocket과 서버 `Set-Cookie` 로그인으로 동작합니다. 새로고침은 현재 장비 페이지를 GET으로 다시 요청합니다. 로그인 쿠키는 App 메모리에 저장하며, 페이지 저장소는 현재 화면 세션의 메모리에서 모사합니다. 프록시는 10분간 요청이 없거나 시작 후 30분이 지나면 종료합니다. HTTP 요청·응답은 각각 최대 16 MiB입니다.
+
+HTTP Basic·Digest 인증 팝업, JavaScript의 `document.cookie`로만 발급하는 로그인, 동기 XHR, ES 모듈, 중첩 프레임, 스크립트의 `location` 변경 및 동적으로 삽입되는 일부 리소스는 Browser Mode가 필요할 수 있습니다. 장비와 펌웨어별 호환성은 실제 화면에서 확인합니다.
 
 ## 보안 경계
 
 - App은 TCP 연결의 실제 상대가 `172.30.32.2`일 때만 Supervisor가 생성한 사용자 ID와 관리자 그룹 헤더를 확인합니다. HTTP와 WebSocket에 같은 검사를 적용하고, 세션 토큰과 사용자 ID를 함께 확인합니다. Supervisor 2026.11.0부터 그룹 헤더를 지원합니다. [Supervisor Ingress 구현](https://github.com/home-assistant/supervisor/blob/2026.11.0/supervisor/api/ingress.py)
 - Chromium·화면 프로세스를 별도 Linux 사용자·네트워크·PID 네임스페이스로 실행합니다. 브라우저 측 네트워크에는 루프백만 있고, Unix 소켓의 SOCKS 중계가 선택 장비 하나의 숫자 IP와 TCP 포트만 연결합니다. 따라서 하위 리소스, HTTP 리다이렉션, 장비 WebSocket도 같은 목적지 제한을 받습니다.
 - Chromium의 사용자 네임스페이스 및 seccomp 샌드박스를 사용합니다. AppArmor를 강제 적용하며 Supervisor의 로컬 API 소켓을 차단합니다. 포트 매핑, 호스트 네트워크 및 별도 Linux capability를 사용하지 않습니다.
+- Proxy Mode는 Opaque Origin 프레임에서 장비 코드를 실행합니다. 프레임 전용 CSP를 HTTP 응답에도 적용하고, 상위 화면이 제한된 메시지 채널을 통해 인증된 요청을 중계합니다. HA 쿠키와 인증 헤더는 장비에 전달하지 않습니다. HTTP·WebSocket 연결은 등록 장비의 동일 IP·포트로 제한합니다. WebSocket 리다이렉션은 차단합니다. [참고 프로젝트와 라이선스](https://github.com/ashald/ha-local-web-ui/blob/main/LICENSE)
+- Proxy Mode에서는 장비 스크립트가 관리자 기기에서 실행됩니다. 모의 Chrome 격리 검증에서 부모 DOM과 직접 Fetch 접근은 차단됐지만, WebRTC 트래픽은 미등록 UDP 포트에 도달했습니다. App의 목적지 검사는 App이 중계하는 연결에 적용됩니다. 관리자 기기에서 출발하는 통신까지 제한해야 하는 장비에는 Browser Mode를 사용합니다. [CSP Level 3 WebRTC 통합 초안](https://w3c.github.io/webappsec-csp/#webrtc-integration)
 
 ## HAOS에서 확인
 

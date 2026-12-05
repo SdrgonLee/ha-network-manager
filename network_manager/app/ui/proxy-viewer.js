@@ -1,0 +1,141 @@
+const frameUrl = new URL("./proxy-frame.html", import.meta.url);
+const relayUrl = new URL("./api/relay", import.meta.url);
+const socketUrl = new URL("./api/relay/socket", import.meta.url);
+socketUrl.protocol = socketUrl.protocol === "https:" ? "wss:" : "ws:";
+
+// The iframe can navigate itself, so restrict it to the fixed app bootstrap.
+const framePolicy = document.createElement("meta");
+framePolicy.httpEquiv = "Content-Security-Policy";
+framePolicy.content = `frame-src ${frameUrl.href}`;
+document.head.append(framePolicy);
+
+const validPath = (path) => typeof path === "string" && path.length <= 4096
+  && /^\/(?![\/\\])/.test(path) && !/[\r\n\\]/.test(path);
+
+export function openProxyViewer(screen, session, showStatus, expired) {
+  let port;
+  let requests;
+  let paths = [""];
+  let position = 0;
+  const sockets = new Map();
+  const storage = {localStorage: [], sessionStorage: []};
+
+  function close() {
+    port?.close();
+    port = undefined;
+    requests?.abort();
+    for (const socket of sockets.values()) socket.close();
+    sockets.clear();
+    screen.replaceChildren();
+  }
+
+  function load(navigation) {
+    close();
+    const frame = document.createElement("iframe");
+    frame.setAttribute("sandbox", "allow-scripts allow-forms");
+    frame.title = screen.getAttribute("aria-label");
+    frame.referrerPolicy = "no-referrer";
+    frame.src = frameUrl.href;
+    const channel = new MessageChannel();
+    const current = port = channel.port1;
+    const abort = requests = new AbortController();
+    showStatus("connecting");
+    frame.addEventListener("load", () => {
+      if (port !== current) return;
+      frame.contentWindow.postMessage({type: "hanm-proxy-init", origin: session.origin, storage, ...navigation}, "*", [channel.port2]);
+    }, {once: true});
+    current.onmessage = async ({data}) => {
+      if (port !== current || !data || typeof data !== "object") return;
+      if (data.type === "ready" && validPath(data.path)) {
+        paths[position] = data.path;
+        showStatus();
+      } else if (data.type === "error") {
+        showStatus("proxyError");
+      } else if (data.type === "storage" && ["localStorage", "sessionStorage"].includes(data.name)) {
+        const entries = data.entries;
+        if (Array.isArray(entries) && entries.length <= 128 && entries.every((entry) => Array.isArray(entry)
+          && entry.length === 2 && entry.every((value) => typeof value === "string" && value.length <= 4096))) {
+          storage[data.name] = entries;
+        }
+      } else if (data.type === "navigate" && validPath(data.path)) {
+        paths = paths.slice(0, position + 1);
+        paths.push(data.path);
+        position = paths.length - 1;
+        load({path: data.path, method: data.method, headers: data.headers, body: data.body});
+      } else if (data.type === "socket" && Number.isSafeInteger(data.id)) {
+        const existing = sockets.get(data.id);
+        const notify = (event, fields = {}) => {
+          if (port === current) current.postMessage({type: "socket", id: data.id, event, ...fields});
+        };
+        if (data.event === "connect" && !existing && sockets.size < 4 && validPath(data.path) && Array.isArray(data.protocols)) {
+          const socket = new WebSocket(socketUrl);
+          sockets.set(data.id, socket);
+          socket.binaryType = "arraybuffer";
+          socket.onopen = () => socket.send(JSON.stringify({token: session.token, path: encodeURIComponent(data.path), protocols: data.protocols}));
+          let opened = false;
+          socket.onmessage = ({data: payload}) => {
+            if (opened) {
+              notify("message", {payload});
+            } else {
+              try {
+                const {protocol} = JSON.parse(payload);
+                opened = true;
+                notify("open", {protocol});
+              } catch { socket.close(); }
+            }
+          };
+          socket.onerror = () => notify("error");
+          socket.onclose = ({code, wasClean}) => {
+            if (sockets.get(data.id) === socket) sockets.delete(data.id);
+            notify("close", {code, wasClean});
+          };
+        } else if (data.event === "connect") {
+          notify("error");
+          notify("close", {code: 1008, wasClean: false});
+        } else if (existing && data.event === "close") {
+          existing.close();
+        } else if (existing?.readyState === WebSocket.OPEN && data.event === "send"
+          && (typeof data.payload === "string" || data.payload instanceof ArrayBuffer || data.payload instanceof Blob)) {
+          existing.send(data.payload);
+        }
+      } else if (data.type === "request" && Number.isSafeInteger(data.id)) {
+        const reply = {type: "response", id: data.id};
+        try {
+          if (data.path !== "" && !validPath(data.path)) throw new Error();
+          const headers = new Headers({"X-Network-Manager": "1", "X-HANM-Session": session.token,
+            "X-HANM-Method": data.method});
+          if (data.path) headers.set("X-HANM-Path", encodeURIComponent(data.path));
+          for (const name of ["content-type", "accept"]) {
+            if (typeof data.headers?.[name] === "string") headers.set(`X-HANM-${name}`, data.headers[name]);
+          }
+          const body = data.body;
+          if (body != null && typeof body !== "string" && !(body instanceof ArrayBuffer)) throw new Error();
+          const response = await fetch(relayUrl, {method: "POST", headers, body,
+            cache: "no-store", redirect: "error", referrerPolicy: "no-referrer", signal: abort.signal});
+          if (response.status === 404 || response.status === 403) {
+            if (port === current) expired();
+            return;
+          }
+          if (!response.ok || !response.headers.has("X-HANM-Status")) throw new Error();
+          reply.status = Number(response.headers.get("X-HANM-Status"));
+          reply.contentType = response.headers.get("X-HANM-Content-Type") || "";
+          reply.path = decodeURIComponent(response.headers.get("X-HANM-Path") || "");
+          const location = response.headers.get("X-HANM-Location");
+          if (location) reply.location = decodeURIComponent(location);
+          reply.body = await response.arrayBuffer();
+          if (port === current) current.postMessage(reply, [reply.body]);
+        } catch {
+          if (port === current) current.postMessage({type: "response", id: data.id, error: true});
+        }
+      }
+    };
+    screen.append(frame);
+  }
+
+  load({path: ""});
+  return {close, navigate(command) {
+    if (command === "back") position = Math.max(0, position - 1);
+    if (command === "forward") position = Math.min(paths.length - 1, position + 1);
+    load({path: paths[position]});
+  }};
+}

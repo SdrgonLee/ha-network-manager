@@ -54,7 +54,8 @@ button:disabled { opacity: .55; cursor: wait; }
   margin-top: 12px;
 }
 .device { display: flex; align-items: center; gap: 12px; min-height: 65px; text-align: start; }
-.device span:last-child { overflow-wrap: anywhere; }
+.device span { overflow-wrap: anywhere; }
+.device-mode { margin-inline-start: auto; color: var(--muted); font-size: .8rem; }
 .mdi { font-size: 22px; line-height: 1; color: var(--accent); }
 .notice { color: var(--muted); margin-bottom: 12px; }
 .warning { color: var(--warning); margin: 8px 0; }
@@ -72,6 +73,8 @@ button:disabled { opacity: .55; cursor: wait; }
   touch-action: none;
 }
 #screen > div { flex: 1; min-width: 0; min-height: 0; }
+#screen.proxy { touch-action: auto; background: var(--surface); }
+#screen iframe { width: 100%; height: 100%; border: 0; }
 @media (hover: none) and (pointer: coarse) {
   #screen canvas { cursor: none !important; }
   /* noVNC appends its fallback cursor canvas directly to the body. */

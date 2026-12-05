@@ -1,4 +1,5 @@
 import asyncio
+import gzip
 from ipaddress import ip_address
 from pathlib import Path
 import shutil
@@ -8,6 +9,7 @@ import sys
 import tempfile
 import unittest
 from unittest.mock import AsyncMock, MagicMock, Mock, call, patch
+from urllib.parse import quote
 
 from aiohttp import web
 from aiohttp.test_utils import TestClient, TestServer, make_mocked_request
@@ -19,6 +21,7 @@ sys.path.insert(0, str(ROOT / "network_manager" / "app"))
 
 from policy import Device, load_devices, supervisor_owner
 from proxy import proxy_connection
+from reverse_proxy import ProxySession
 from server import BROWSER_UID, OWNER, NetworkManager, Session, build_app, ingress_only
 
 
@@ -110,7 +113,7 @@ class IngressTests(unittest.IsolatedAsyncioTestCase):
 
 class SessionTests(unittest.IsolatedAsyncioTestCase):
     async def test_session_start_accepts_optional_browser_languages(self):
-        device = Mock()
+        device = Mock(mode="browser")
         for body, languages, pixel_ratio in (
             ({"device": 0}, "", 1),
             ({"device": 0, "languages": "ko-KR", "pixel_ratio": 3}, "", 1),
@@ -125,6 +128,8 @@ class SessionTests(unittest.IsolatedAsyncioTestCase):
                     session = create_session.return_value
                     session.start = AsyncMock()
                     session.token = "local-test-token"
+                    session.device_id = 0
+                    session.mode = "browser"
                     session.pixel_ratio = pixel_ratio
                     response = await manager.start(request)
                     self.assertEqual(response.status, 201)
@@ -155,6 +160,138 @@ class SessionTests(unittest.IsolatedAsyncioTestCase):
                 call.chmod(proxy_socket, 0o600),
                 call.chown(proxy_socket, BROWSER_UID, BROWSER_UID),
             ])
+
+
+class ReverseProxyTests(unittest.IsolatedAsyncioTestCase):
+    @unittest.skipUnless(shutil.which("openssl"), "openssl is required for the disposable TLS certificate")
+    async def test_proxy_tls_verification_and_response_decompression(self):
+        server = web.Application()
+        async def compressed(_request):
+            return web.Response(body=gzip.compress(b"fixture"), headers={"Content-Encoding": "gzip"})
+        server.router.add_get("/", compressed)
+        with tempfile.TemporaryDirectory() as directory:
+            cert, key = (str(Path(directory) / name) for name in ("cert.pem", "key.pem"))
+            subprocess.run([
+                "openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
+                "-subj", "/CN=fixture", "-out", cert, "-keyout", key,
+            ], check=True, capture_output=True)
+            context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            context.load_cert_chain(cert, key)
+            target = TestServer(server, scheme="https")
+            await target.start_server(ssl=context)
+            try:
+                for verify_ssl in (True, False):
+                    with self.subTest(verify_ssl=verify_ssl):
+                        device = Device("Mock TLS", str(target.make_url("/")), ip_address("127.0.0.1"), target.port,
+                                        "mdi:lan", verify_ssl, "proxy")
+                        session = ProxySession(OWNER_ID, device, 0)
+                        await session.start()
+                        request = Mock(headers=CIMultiDict())
+                        stream = MagicMock()
+                        stream.__aiter__.return_value = []
+                        request.content.iter_chunked.return_value = stream
+                        try:
+                            if verify_ssl:
+                                with self.assertRaises(web.HTTPBadGateway):
+                                    await session.request(request)
+                            else:
+                                self.assertEqual((await session.request(request)).body, b"fixture")
+                        finally:
+                            await session.stop()
+            finally:
+                await target.close()
+
+    async def test_relay_scopes_identity_cookies_and_redirects(self):
+        requests = []
+
+        async def fixture(request):
+            requests.append((request.path, dict(request.headers)))
+            if request.path == "/login":
+                self.assertEqual(dict(await request.post()), {"username": "fixture"})
+                response = web.HTTPSeeOther("/inside")
+                response.set_cookie("device", "fixture", httponly=True)
+                return response
+            if request.path == "/outside":
+                return web.HTTPFound("http://127.0.0.2/blocked")
+            if request.path == "/socket-redirect":
+                return web.HTTPFound("/socket")
+            if request.path == "/socket":
+                ws = web.WebSocketResponse()
+                await ws.prepare(request)
+                await ws.send_str((await ws.receive_str()) + ":" + request.cookies.get("device", ""))
+                return ws
+            return web.Response(text=request.cookies.get("device", "entry"), content_type="text/html")
+
+        target = web.Application()
+        target.router.add_route("*", "/{page}", fixture)
+        async with TestServer(target) as upstream:
+            origin = str(upstream.make_url("/")).rstrip("/")
+            address = ip_address("127.0.0.1")
+            device = Device("Mock", origin + "/start", address, upstream.port, "mdi:lan", True, "proxy")
+            legacy = Device("Legacy", origin + "/start", address, upstream.port, "mdi:lan", True)
+            with tempfile.TemporaryDirectory() as directory:
+                assets = Path(directory)
+                for name in ("vendor", "core"):
+                    (assets / name).mkdir()
+                app = build_app((device, legacy), novnc_dir=assets, mdi_dir=assets)
+                def trusted_fixture(_peer, headers):
+                    peer = ("172.30.32.2", 1) if headers.get("X-Test-Ingress") == "1" else ("127.0.0.1", 1)
+                    return supervisor_owner(peer, headers)
+                async with TestClient(TestServer(app)) as client:
+                    with patch("server.supervisor_owner", side_effect=trusted_fixture):
+                        headers = dict(ADMIN_HEADERS) | {"X-Network-Manager": "1", "X-Test-Ingress": "1"}
+                        user = headers | {"X-Remote-User-Groups": "system-users"}
+                        self.assertEqual((await client.post("/api/session", json={"device": 0}, headers=user)).status, 403)
+                        self.assertEqual((await client.post("/api/session", json={"device": 1, "mode": "proxy"}, headers=headers)).status, 400)
+                        started = await client.post("/api/session", json={"device": 0}, headers=headers)
+                        self.assertEqual(started.status, 201)
+                        session = await started.json()
+                        self.assertEqual((session["mode"], session["origin"]), ("proxy", origin))
+                        token = session["token"]
+                        relay = headers | {"X-HANM-Session": token}
+                        other = relay | {"X-Remote-User-Id": "b" * 32}
+                        self.assertEqual((await client.post("/api/relay", headers=other)).status, 404)
+                        self.assertEqual((await client.post("/api/relay", headers={"X-HANM-Session": token})).status, 403)
+                        direct = await client.get("/proxy-frame.html", headers=user)
+                        self.assertEqual(direct.status, 403)
+                        frame = await client.get("/proxy-frame.html", headers=headers)
+                        self.assertIn("sandbox allow-scripts allow-forms", frame.headers["Content-Security-Policy"])
+                        self.assertNotIn("allow-same-origin", frame.headers["Content-Security-Policy"])
+
+                        entry = await client.post("/api/relay", headers=relay)
+                        self.assertEqual((entry.content_type, await entry.text()), ("application/octet-stream", "entry"))
+                        login = await client.post("/api/relay", data=b"username=fixture", headers=relay | {
+                            "X-HANM-Path": "%2Flogin", "X-HANM-Method": "POST",
+                            "X-HANM-Content-Type": "application/x-www-form-urlencoded", "Cookie": "ha=fixture",
+                            "Authorization": "Bearer fixture",
+                        })
+                        self.assertEqual((login.headers["X-HANM-Status"], login.headers["X-HANM-Location"]), ("303", "/inside"))
+                        self.assertNotIn("Set-Cookie", login.headers)
+                        self.assertNotIn("Cookie", requests[-1][1])
+                        self.assertNotIn("Authorization", requests[-1][1])
+                        inside = await client.post("/api/relay", headers=relay | {"X-HANM-Path": "%2Finside"})
+                        self.assertEqual(await inside.text(), "fixture")
+                        self.assertEqual((await client.post("/api/relay", headers=relay | {"X-HANM-Path": "%2Foutside"})).status, 502)
+                        for destination in ("//127.0.0.1/inside", "http://127.0.0.2/inside", "/\\127.0.0.2/inside"):
+                            invalid = await client.post("/api/relay", headers=relay | {"X-HANM-Path": quote(destination, safe="")})
+                            self.assertEqual(invalid.status, 400)
+                        with self.assertRaisesRegex(Exception, "403"):
+                            await client.ws_connect("/api/relay/socket", headers=user)
+                        for path in ("%2Fsocket-redirect", "%2Fsocket"):
+                            async with client.ws_connect("/api/relay/socket", headers=headers) as ws:
+                                await ws.send_json({"token": token, "path": path, "protocols": []})
+                                if path.endswith("redirect"):
+                                    self.assertEqual((await ws.receive()).data, 1008)
+                                    self.assertEqual(requests[-1][0], "/socket-redirect")
+                                else:
+                                    self.assertEqual(await ws.receive_json(), {"protocol": ""})
+                                    await ws.send_str("echo")
+                                    self.assertEqual(await ws.receive_str(), "echo:fixture")
+                        self.assertEqual((await client.delete(f"/api/session/{token}", headers=headers)).status, 204)
+                        new = await (await client.post("/api/session", json={"device": 0}, headers=headers)).json()
+                        self.assertNotEqual(new["token"], token)
+                        fresh = await client.post("/api/relay", headers=relay | {"X-HANM-Session": new["token"]})
+                        self.assertEqual(await fresh.text(), "entry")
 
 
 class SocksTests(unittest.IsolatedAsyncioTestCase):
