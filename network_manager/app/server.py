@@ -23,6 +23,7 @@ from reverse_proxy import ProxySession
 
 APP_DIR = Path(__file__).resolve().parent
 UI_DIR = APP_DIR / "ui"
+FALLBACK_FONT = APP_DIR / "assets" / "noto-sans-kr.ttf"
 NOVNC_DIR = Path("/usr/share/novnc")
 MDI_DIR = Path("/opt/mdi")
 X11_SOCKET_DIR = Path("/tmp/.X11-unix")
@@ -262,6 +263,8 @@ class NetworkManager:
         session = self.owned_session(request, request.headers.get("X-HANM-Session"))
         if session.mode != "proxy":
             raise web.HTTPNotFound()
+        if request.headers.get("X-HANM-Resource") == "local-font":
+            return web.FileResponse(FALLBACK_FONT, headers={"X-HANM-Status": "200", "X-HANM-Content-Type": "font/ttf"})
         return await session.request(request)
 
     async def relay_socket(self, request):
@@ -364,7 +367,7 @@ def build_app(devices, config_error=False, *, novnc_dir=NOVNC_DIR, mdi_dir=MDI_D
     app.add_routes([
         web.get("/", static_ui),
         web.get("/{filename:app[.]js|style[.]css|proxy-viewer[.]js}", static_ui),
-        web.get("/proxy-frame.html", proxy_frame),
+        web.get("/proxy-frame/", proxy_frame),
         web.get("/api/devices", manager.device_list),
         web.post("/api/session", manager.start),
         web.get("/api/session/{token}", manager.status),

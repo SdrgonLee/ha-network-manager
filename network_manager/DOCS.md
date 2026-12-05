@@ -43,6 +43,8 @@ HA 관리자 계정으로 로그인해 **웹 UI 열기**를 선택합니다. 장
 
 같은 등록 Origin의 즉시 HTML 자동 이동, 단독 스크립트로 선언된 주소 이동, 일반 폼, 고전 JavaScript, CSS, Fetch, 비동기 XHR, WebSocket과 서버 `Set-Cookie` 로그인으로 동작합니다. 새로고침은 현재 장비 페이지를 GET으로 다시 요청합니다. 로그인 쿠키는 App 메모리에 저장하며, 페이지 저장소는 현재 화면 세션의 메모리에서 모사합니다. 프록시는 10분간 요청이 없거나 시작 후 30분이 지나면 종료합니다. HTTP 요청·응답은 각각 최대 16 MiB입니다.
 
+검증한 ipTIME Flutter 버전에서 요청하는 Noto Sans KR은 App 이미지에 포함된 동일한 파일로 제공합니다. App은 이 글꼴을 외부 CDN에서 내려받지 않습니다. [글꼴 라이선스](app/assets/noto-sans-kr-OFL.txt)
+
 HTTP Basic·Digest 인증 팝업, JavaScript의 `document.cookie`로만 발급하는 로그인, 동기 XHR, ES 모듈, 중첩 프레임, 스크립트의 `location` 변경 및 동적으로 삽입되는 일부 리소스는 Browser Mode가 필요할 수 있습니다. 장비와 펌웨어별 호환성은 실제 화면에서 확인합니다.
 
 ## 보안 경계

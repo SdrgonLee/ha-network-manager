@@ -1,10 +1,12 @@
 const requests = new Map();
 const sockets = new Map();
 const frameDirectory = new URL(".", location.href);
+const flutterFontUrl = "https://fonts.gstatic.com/s/a/82547e25c2011910dae0116ba57d3ab9abd63f4865405677bd6f79c64487ae31.ttf";
 let nextRequest = 0;
 let port;
 let currentPath = "/";
 let deviceOrigin;
+let fallbackFont;
 const assets = new Map();
 
 function send(type, data = {}) {
@@ -31,9 +33,13 @@ async function request(path, method = "GET", headers = {}, body) {
 function localPath(value, base = currentPath) {
   const origin = deviceOrigin || "https://device.invalid";
   let url = new URL(value, `${origin}${base}`);
-  if (url.origin === frameDirectory.origin && url.pathname.startsWith(frameDirectory.pathname) && !url.username && !url.password) {
-    const relative = url.pathname.slice(frameDirectory.pathname.length) + url.search;
-    url = new URL(`./${relative}`, `${origin}${base}`);
+  if (url.origin === frameDirectory.origin && !url.username && !url.password) {
+    // Some device libraries expand root paths against the iframe's actual host.
+    if (url.pathname.startsWith(frameDirectory.pathname)) {
+      url = new URL(`./${url.pathname.slice(frameDirectory.pathname.length)}${url.search}`, `${origin}${base}`);
+    } else {
+      url = new URL(origin + url.pathname + url.search);
+    }
   }
   if (url.origin !== origin || url.username || url.password) throw new TypeError("External device URL blocked");
   return `${url.pathname}${url.search}`;
@@ -74,8 +80,14 @@ function decodeText(response, html = false) {
 window.fetch = async (input, init = {}) => {
   const source = input instanceof Request ? input : null;
   const url = source ? source.url : input instanceof URL ? input.href : String(input);
-  const path = localPath(url);
   const method = String(init.method || source?.method || "GET").toUpperCase();
+  if (method === "GET" && url === flutterFontUrl) {
+    // Flutter checks the fallback font's exact length and checksum.
+    const response = await (fallbackFont ??= request(null));
+    if (response.error) throw new TypeError("Fallback font unavailable");
+    return webResponse(response);
+  }
+  const path = localPath(url);
   const headers = new Headers(init.headers || source?.headers);
   const body = init.body !== undefined ? init.body : source && !["GET", "HEAD"].includes(method) ? await source.arrayBuffer() : undefined;
   const response = await responseFor(path, method, Object.fromEntries(headers), body);
@@ -290,6 +302,24 @@ async function rewriteCss(css, base) {
   return result;
 }
 
+// Flutter loads fonts through FontFace rather than through a stylesheet.
+window.FontFace = new Proxy(window.FontFace, {
+  construct(NativeFontFace, [family, source, descriptors]) {
+    if (typeof source !== "string" || !/url\(/i.test(source)) {
+      return new NativeFontFace(family, source, descriptors);
+    }
+    const face = new NativeFontFace(family, 'local("__ProxyFont__")', descriptors);
+    let loading;
+    const load = () => loading ??= rewriteCss(source, currentPath).then((rewritten) =>
+      new NativeFontFace(family, rewritten, descriptors).load());
+    Object.defineProperties(face, {
+      load: {value: load},
+      loaded: {get: load},
+    });
+    return face;
+  },
+});
+
 async function loadResource(node, base) {
   for (const attr of ["src", "poster"]) {
     if (node.hasAttribute(attr)) {
@@ -369,7 +399,10 @@ async function render(path, method = "GET", headers = {}, body, refreshes = 0) {
         const source = await asset(oldScript.getAttribute("src"), base, "script");
         script.src = source;
         script.async = false;
-        await new Promise((resolve) => { script.onload = resolve; script.onerror = resolve; oldScript.replaceWith(script); });
+        // LuCI discovers its module directory from the original script element.
+        oldScript.type = "application/x-device-script";
+        oldScript.removeAttribute("id");
+        await new Promise((resolve) => { script.onload = resolve; script.onerror = resolve; oldScript.after(script); });
       } catch { oldScript.remove(); }
     } else {
       script.textContent = oldScript.textContent;

@@ -1,9 +1,10 @@
-const frameUrl = new URL("./proxy-frame.html", import.meta.url);
+// A directory URL also supplies the trailing slash required by Flutter's base URI.
+const frameUrl = new URL("./proxy-frame/", import.meta.url);
 const relayUrl = new URL("./api/relay", import.meta.url);
 const socketUrl = new URL("./api/relay/socket", import.meta.url);
 socketUrl.protocol = socketUrl.protocol === "https:" ? "wss:" : "ws:";
 
-// The iframe can navigate itself, so restrict it to the fixed app bootstrap.
+// The iframe can navigate itself. This directory only serves the trusted bootstrap.
 const framePolicy = document.createElement("meta");
 framePolicy.httpEquiv = "Content-Security-Policy";
 framePolicy.content = `frame-src ${frameUrl.href}`;
@@ -107,10 +108,11 @@ export function openProxyViewer(screen, session, showStatus, expired) {
       } else if (data.type === "request" && Number.isSafeInteger(data.id)) {
         const reply = {type: "response", id: data.id};
         try {
-          if (data.path !== "" && !validPath(data.path)) throw new Error();
+          if (data.path !== null && data.path !== "" && !validPath(data.path)) throw new Error();
           const headers = new Headers({"X-Network-Manager": "1", "X-HANM-Session": session.token,
             "X-HANM-Method": data.method});
-          if (data.path) headers.set("X-HANM-Path", encodeURIComponent(data.path));
+          if (data.path === null) headers.set("X-HANM-Resource", "local-font");
+          else if (data.path) headers.set("X-HANM-Path", encodeURIComponent(data.path));
           for (const name of ["content-type", "accept"]) {
             if (typeof data.headers?.[name] === "string") headers.set(`X-HANM-${name}`, data.headers[name]);
           }

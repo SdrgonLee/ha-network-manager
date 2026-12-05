@@ -267,11 +267,18 @@ class ReverseProxyTests(unittest.IsolatedAsyncioTestCase):
                         other = relay | {"X-Remote-User-Id": "b" * 32}
                         self.assertEqual((await client.post("/api/relay", headers=other)).status, 404)
                         self.assertEqual((await client.post("/api/relay", headers={"X-HANM-Session": token})).status, 403)
-                        direct = await client.get("/proxy-frame.html", headers=user)
+                        font = assets / "fixture.ttf"
+                        font.write_bytes(b"local-font")
+                        with patch("server.FALLBACK_FONT", font):
+                            response = await client.post("/api/relay", headers=relay | {"X-HANM-Resource": "local-font"})
+                            self.assertEqual((response.status, await response.read()), (200, b"local-font"))
+                            self.assertEqual(requests, [])
+                        direct = await client.get("/proxy-frame/", headers=user)
                         self.assertEqual(direct.status, 403)
-                        frame = await client.get("/proxy-frame.html", headers=headers)
+                        frame = await client.get("/proxy-frame/", headers=headers)
                         self.assertIn("sandbox allow-scripts allow-forms", frame.headers["Content-Security-Policy"])
                         self.assertNotIn("allow-same-origin", frame.headers["Content-Security-Policy"])
+                        self.assertEqual((await client.get("/proxy-frame/api/relay", headers=headers)).status, 404)
 
                         entry = await client.post("/api/relay", headers=relay)
                         self.assertEqual((entry.content_type, await entry.text()), ("application/octet-stream", "entry"))
