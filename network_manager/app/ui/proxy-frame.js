@@ -436,12 +436,9 @@ async function render(path, method = "GET", headers = {}, body, refreshes = 0) {
 function navigateLink(event) {
   const anchor = event.target.closest?.("a[href], area[href]");
   if (!anchor || event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-  event.preventDefault();
   const href = anchor.getAttribute("href");
-  if (href.startsWith("#")) {
-    document.getElementById(href.slice(1))?.scrollIntoView();
-    return;
-  }
+  if (href.startsWith("#")) return;
+  event.preventDefault();
   try { send("navigate", {path: localPath(href)}); } catch {}
 }
 

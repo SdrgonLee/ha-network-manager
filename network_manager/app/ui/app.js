@@ -12,6 +12,7 @@ const translations = {
     proxyLoading: "Loading device page…", proxyUnsupported: "This page needs Browser Mode.",
     proxyCertificate: "The device HTTPS certificate could not be verified. Check the device TLS configuration.",
     proxyNotice: "Use Proxy Mode only for trusted devices. Device scripts run in this browser.",
+    warnings: "Device warnings", close: "Close",
   },
   ko: {
     devices: "장비 목록", empty: "App 구성에서 장비를 등록하십시오.",
@@ -27,6 +28,7 @@ const translations = {
     proxyLoading: "장비 페이지를 불러오는 중입니다.", proxyUnsupported: "이 페이지는 Browser Mode에서 열어야 합니다.",
     proxyCertificate: "장비의 HTTPS 인증서를 검증할 수 없습니다. 장비의 TLS 구성을 확인하십시오.",
     proxyNotice: "신뢰하는 장비에만 Proxy Mode를 사용하십시오. 장비 스크립트가 이 브라우저에서 실행됩니다.",
+    warnings: "장비 경고", close: "닫기",
   },
 };
 
@@ -39,18 +41,22 @@ const typing = element("typing");
 const keyboard = element("keyboard");
 const keyboardPanel = element("keyboard-panel");
 const language = element("language");
+const warningDialog = element("warning-dialog");
 const storageKey = `network-manager:${new URL(".", import.meta.url).pathname}`;
 const languageKey = "network-manager-language";
+const historyKey = "networkManagerDevice";
 let devices = [];
 let token = sessionStorage.getItem(storageKey);
 let rfb;
 let ready = false;
 let pending = false;
+let closing = false;
 let notice;
 let lastActivity = 0;
 let reconnect;
 let proxyViewer;
 let currentDevice;
+let currentViewId;
 
 function showStatus(key) {
   notice = key;
@@ -65,6 +71,10 @@ function setLanguage() {
   document.documentElement.lang = language.value;
   for (const target of document.querySelectorAll("[data-label]")) {
     target.textContent = labels[target.dataset.label];
+  }
+  for (const target of document.querySelectorAll(".device-warning")) {
+    target.setAttribute("aria-label", `${labels.warnings} · ${target.dataset.name}`);
+    target.title = target.getAttribute("aria-label");
   }
   for (const target of document.querySelectorAll("[data-key], #keyboard, #fullscreen, #leave, #switch-browser")) {
     const label = labels[target.dataset.key || ({leave: "devices", "switch-browser": "browser"}[target.id] ?? target.id)];
@@ -97,7 +107,37 @@ function activity() {
   request(`session/${token}/activity`, "POST").catch(() => {});
 }
 
+function enterDeviceHistory() {
+  const previous = history.state?.[historyKey];
+  currentViewId = crypto.getRandomValues(new Uint32Array(2)).join("-");
+  const entry = {id: currentViewId, page: 0, list: previous?.list ?? window.navigation?.currentEntry?.key};
+  const state = {...history.state, [historyKey]: entry};
+  if (previous) history.replaceState(state, "");
+  else history.pushState(state, "");
+}
+
+function recordDevicePage(page) {
+  const entry = history.state?.[historyKey];
+  if (entry?.id !== currentViewId) return;
+  history.pushState({...history.state, [historyKey]: {...entry, page}}, "");
+}
+
+async function returnToListHistory(entry) {
+  if (!entry) return;
+  if (entry.list) {
+    try {
+      await window.navigation.traverseTo(entry.list).finished;
+      return;
+    } catch {
+      // A reload or an older WebView may have discarded the list entry.
+    }
+  }
+  history.replaceState({...history.state, [historyKey]: null}, "");
+}
+
 function showDevices(status) {
+  const entry = history.state?.[historyKey];
+  currentViewId = undefined;
   const previous = rfb;
   rfb = undefined;
   ready = false;
@@ -119,6 +159,7 @@ function showDevices(status) {
   element("app-header").hidden = false;
   list.hidden = false;
   showStatus(status);
+  return returnToListHistory(entry);
 }
 
 function attachScreen(RFB, pixelRatio, retried = false) {
@@ -158,11 +199,10 @@ function attachScreen(RFB, pixelRatio, retried = false) {
 
 async function showViewer(device, session, RFB) {
   currentDevice = device;
+  enterDeviceHistory();
   const proxy = session.mode === "proxy";
   element("device-name").textContent = device.name;
   element("device-name").title = device.name;
-  element("tls-warning").hidden = device.verify_ssl;
-  element("proxy-warning").hidden = !proxy;
   element("switch-browser").hidden = !proxy;
   keyboard.hidden = proxy;
   screen.classList.toggle("proxy", proxy);
@@ -173,17 +213,18 @@ async function showViewer(device, session, RFB) {
   viewer.hidden = false;
   showStatus(proxy ? "proxyLoading" : "connecting");
   if (proxy) {
-    const {openProxyViewer} = await import("./proxy-viewer.js?v=0.3.3");
-    if (session.token === token) {
-      proxyViewer = openProxyViewer(screen, session, showStatus, () => showDevices("expired"));
+    const {openProxyViewer} = await import("./proxy-viewer.js?v=0.3.4");
+    if (session.token === token && !closing) {
+      proxyViewer = openProxyViewer(screen, session, showStatus, () => showDevices("expired"), recordDevicePage);
     }
   } else {
-    attachScreen(RFB || await loadRemoteViewer(), session.pixel_ratio ?? 1);
+    const client = RFB || await loadRemoteViewer();
+    if (session.token === token && !closing) attachScreen(client, session.pixel_ratio ?? 1);
   }
 }
 
 async function start(device, button, mode = device.mode || "browser") {
-  if (pending) return;
+  if (pending || closing) return;
   pending = true;
   button.disabled = true;
   showStatus("starting");
@@ -204,7 +245,11 @@ async function start(device, button, mode = device.mode || "browser") {
     sessionStorage.setItem(storageKey, token);
     await showViewer(device, session, RFB);
   } catch {
-    showStatus("unavailable");
+    if (token && !viewer.hidden) {
+      await leave("unavailable");
+    } else {
+      showStatus("unavailable");
+    }
   } finally {
     button.disabled = false;
     pending = false;
@@ -219,6 +264,8 @@ async function load() {
     const data = await response.json();
     devices = data.devices;
     for (const device of devices) {
+      const card = document.createElement("article");
+      card.className = "device-card";
       const button = document.createElement("button");
       button.type = "button";
       button.className = "device";
@@ -226,6 +273,7 @@ async function load() {
       icon.className = `mdi ${device.icon.replace("mdi:", "mdi-")}`;
       icon.setAttribute("aria-hidden", "true");
       const name = document.createElement("span");
+      name.className = "device-label";
       name.textContent = device.name;
       const mode = document.createElement("span");
       mode.className = "device-mode";
@@ -233,8 +281,36 @@ async function load() {
       mode.textContent = translations[language.value][mode.dataset.label];
       button.append(icon, name, mode);
       button.addEventListener("click", () => start(device, button));
-      element("devices").append(button);
+      card.append(button);
+      const warnings = [];
+      if (device.mode === "proxy") warnings.push("proxyNotice");
+      if (!device.verify_ssl) warnings.push("tls");
+      if (warnings.length) {
+        const warning = document.createElement("button");
+        warning.type = "button";
+        warning.className = "device-warning";
+        warning.dataset.name = device.name;
+        warning.setAttribute("aria-haspopup", "dialog");
+        warning.setAttribute("aria-controls", "warning-dialog");
+        const symbol = document.createElement("span");
+        symbol.setAttribute("aria-hidden", "true");
+        symbol.textContent = "!";
+        warning.append(symbol);
+        warning.addEventListener("click", () => {
+          element("warning-device").textContent = device.name;
+          element("warning-list").replaceChildren(...warnings.map((key) => {
+            const item = document.createElement("li");
+            item.dataset.label = key;
+            item.textContent = translations[language.value][key];
+            return item;
+          }));
+          warningDialog.showModal();
+        });
+        card.append(warning);
+      }
+      element("devices").append(card);
     }
+    setLanguage();
     showStatus(data.config_error ? "config" : devices.length ? undefined : "empty");
     if (token) {
       const session = await request(`session/${token}`);
@@ -253,30 +329,41 @@ async function load() {
   }
 }
 
-async function leave() {
-  if (!token || pending) return false;
-  pending = true;
+async function leave(status) {
+  if (!token || closing) return false;
+  closing = true;
   element("leave").disabled = true;
   const response = await request(`session/${token}`, "DELETE").catch(() => null);
   const closed = response?.ok || response?.status === 404 || response?.status === 403;
   if (closed) {
-    showDevices();
+    await showDevices(status);
   } else {
     showStatus("unavailable");
   }
   element("leave").disabled = false;
-  pending = false;
+  closing = false;
   return closed;
 }
 
-element("leave").addEventListener("click", leave);
+window.addEventListener("popstate", (event) => {
+  if (viewer.hidden || closing || !token) return;
+  const entry = event.state?.[historyKey];
+  if (entry?.id === currentViewId) {
+    proxyViewer?.restore(entry.page);
+  } else {
+    void leave();
+  }
+});
+
+element("warning-close").addEventListener("click", () => warningDialog.close());
+element("leave").addEventListener("click", () => leave());
 element("switch-browser").addEventListener("click", async (event) => {
   const device = currentDevice;
   const button = event.currentTarget;
   if (device && await leave()) await start(device, button, "browser");
 });
 
-const navigation = {
+const browserKeys = {
   back: ["ArrowLeft", 0xff51],
   forward: ["ArrowRight", 0xff53],
   refresh: ["F5", 0xffc2],
@@ -284,11 +371,14 @@ const navigation = {
 for (const button of document.querySelectorAll("[data-key]")) {
   button.addEventListener("click", () => {
     if (proxyViewer) {
-      proxyViewer.navigate(button.dataset.key);
+      const command = button.dataset.key;
+      if (command === "refresh") proxyViewer.refresh();
+      if (command === "back") history.back();
+      if (command === "forward" && proxyViewer.canGoForward) history.forward();
       return;
     }
     if (!ready) return;
-    const [code, keysym] = navigation[button.dataset.key];
+    const [code, keysym] = browserKeys[button.dataset.key];
     if (code !== "F5") rfb.sendKey(0xffe9, "AltLeft", true);
     rfb.sendKey(keysym, code);
     if (code !== "F5") rfb.sendKey(0xffe9, "AltLeft", false);

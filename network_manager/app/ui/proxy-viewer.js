@@ -13,7 +13,7 @@ document.head.append(framePolicy);
 const validPath = (path) => typeof path === "string" && path.length <= 4096
   && /^\/(?![\/\\])/.test(path) && !/[\r\n\\]/.test(path);
 
-export function openProxyViewer(screen, session, showStatus, expired) {
+export function openProxyViewer(screen, session, showStatus, expired, recordPage) {
   let port;
   let loadTimer;
   let requests;
@@ -68,6 +68,7 @@ export function openProxyViewer(screen, session, showStatus, expired) {
         paths = paths.slice(0, position + 1);
         paths.push(data.path);
         position = paths.length - 1;
+        recordPage(position);
         load({path: data.path, method: data.method, headers: data.headers, body: data.body});
       } else if (data.type === "socket" && Number.isSafeInteger(data.id)) {
         const existing = sockets.get(data.id);
@@ -142,9 +143,15 @@ export function openProxyViewer(screen, session, showStatus, expired) {
   }
 
   load({path: ""});
-  return {close, navigate(command) {
-    if (command === "back") position = Math.max(0, position - 1);
-    if (command === "forward") position = Math.min(paths.length - 1, position + 1);
-    load({path: paths[position]});
-  }};
+  return {
+    close,
+    get canGoForward() { return position < paths.length - 1; },
+    refresh() { load({path: paths[position]}); },
+    restore(page) {
+      if (Number.isInteger(page) && page >= 0 && page < paths.length && page !== position) {
+        position = page;
+        load({path: paths[position]});
+      }
+    },
+  };
 }

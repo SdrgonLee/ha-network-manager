@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Network Manager</title>
   <link rel="stylesheet" href="./mdi/css/materialdesignicons.min.css">
-  <link rel="stylesheet" href="./style.css?v=0.3.3">
-  <script type="module" src="./app.js?v=0.3.3"></script>
+  <link rel="stylesheet" href="./style.css?v=0.3.4">
+  <script type="module" src="./app.js?v=0.3.4"></script>
 </head>
 <body>
   <main id="app">
@@ -36,8 +36,6 @@
         </div>
       </div>
       <p id="viewer-status" class="notice" role="status" hidden></p>
-      <p id="tls-warning" class="notice warning" data-label="tls" hidden></p>
-      <p id="proxy-warning" class="notice warning" data-label="proxyNotice" hidden></p>
       <div id="keyboard-panel" hidden>
         <label for="typing" data-label="typing">Remote keyboard</label>
         <input id="typing" type="password" autocomplete="off" autocapitalize="off" spellcheck="false">
@@ -46,5 +44,10 @@
       <div id="screen" aria-label="Remote screen"></div>
     </section>
   </main>
+  <dialog id="warning-dialog" aria-labelledby="warning-device">
+    <h2 id="warning-device"></h2>
+    <ul id="warning-list"></ul>
+    <button id="warning-close" type="button" data-label="close" autofocus>Close</button>
+  </dialog>
 </body>
 </html>
