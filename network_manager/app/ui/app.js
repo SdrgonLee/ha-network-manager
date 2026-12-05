@@ -213,7 +213,7 @@ async function showViewer(device, session, RFB) {
   viewer.hidden = false;
   showStatus(proxy ? "proxyLoading" : "connecting");
   if (proxy) {
-    const {openProxyViewer} = await import("./proxy-viewer.js?v=0.3.4");
+    const {openProxyViewer} = await import("./proxy-viewer.js?v=0.3.5");
     if (session.token === token && !closing) {
       proxyViewer = openProxyViewer(screen, session, showStatus, () => showDevices("expired"), recordDevicePage);
     }

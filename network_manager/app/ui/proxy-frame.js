@@ -1,5 +1,6 @@
 const requests = new Map();
 const sockets = new Map();
+const streams = new Map();
 const frameDirectory = new URL(".", location.href);
 const flutterFontUrl = "https://fonts.gstatic.com/s/a/82547e25c2011910dae0116ba57d3ab9abd63f4865405677bd6f79c64487ae31.ttf";
 let nextRequest = 0;
@@ -8,6 +9,7 @@ let currentPath = "/";
 let deviceOrigin;
 let fallbackFont;
 const assets = new Map();
+const storageLimit = 512 * 1024;
 
 function send(type, data = {}) {
   port.postMessage({ type, ...data });
@@ -135,10 +137,11 @@ class DeviceXHR extends EventTarget {
     this[`on${type}`]?.call(this, event);
   }
   getResponseHeader(name) {
-    return name.toLowerCase() === "content-type" ? this._responseHeaders["content-type"] || null : null;
+    const key = name.toLowerCase();
+    return Object.hasOwn(this._responseHeaders, key) ? this._responseHeaders[key] || null : null;
   }
   getAllResponseHeaders() {
-    return this._responseHeaders["content-type"] ? `content-type: ${this._responseHeaders["content-type"]}\r\n` : "";
+    return Object.entries(this._responseHeaders).map(([name, value]) => `${name}: ${value}\r\n`).join("");
   }
   abort() {}
   async send(body = null) {
@@ -146,7 +149,8 @@ class DeviceXHR extends EventTarget {
       const response = await responseFor(this._url, this._method, this._headers, body ?? undefined);
       this.status = response.status || 200;
       this.statusText = "";
-      this._responseHeaders["content-type"] = response.contentType || "";
+      this._responseHeaders = {...response.metadata};
+      if (response.contentType) this._responseHeaders["content-type"] = response.contentType;
       const bytes = response.body instanceof ArrayBuffer ? response.body : new ArrayBuffer(0);
       if (this.responseType === "arraybuffer") this.response = bytes;
       else if (this.responseType === "blob") this.response = new Blob([bytes], { type: response.contentType });
@@ -233,6 +237,111 @@ class DeviceSocket extends EventTarget {
 
 window.WebSocket = DeviceSocket;
 
+class DeviceEventSource extends EventTarget {
+  static CONNECTING = 0;
+  static OPEN = 1;
+  static CLOSED = 2;
+  CONNECTING = 0;
+  OPEN = 1;
+  CLOSED = 2;
+  readyState = 0;
+  retry = 3000;
+  lastEventId = "";
+
+  constructor(input, options = {}) {
+    super();
+    this.path = localPath(input);
+    this.url = new URL(this.path, deviceOrigin).href;
+    this.withCredentials = Boolean(options.withCredentials);
+    this.id = ++nextRequest;
+    streams.set(this.id, this);
+    this.connect();
+  }
+
+  connect() {
+    this.decoder = new TextDecoder();
+    this.buffer = "";
+    this.eventName = "";
+    this.eventData = "";
+    send("events", {id: this.id, event: "connect", path: this.path, lastEventId: this.lastEventId});
+  }
+
+  emit(event) {
+    this.dispatchEvent(event);
+    const callback = this[`on${event.type}`];
+    if (typeof callback === "function") callback.call(this, event);
+  }
+
+  receive({event, value}) {
+    if (event === "open") {
+      this.readyState = this.OPEN;
+      this.emit(new Event("open"));
+    } else if (event === "chunk") {
+      this.read(value);
+    } else if (event === "closed") {
+      this.close();
+      this.emit(new Event("error"));
+    } else {
+      if (event === "retry") this.read(undefined, true);
+      if (this.readyState === this.CLOSED) return;
+      this.readyState = this.CONNECTING;
+      this.timer = setTimeout(() => this.connect(), this.retry);
+      if (event === "error") this.emit(new Event("error"));
+    }
+  }
+
+  read(chunk, final = false) {
+    if (final && !this.buffer.endsWith("\r")) return;
+    const text = this.buffer + this.decoder.decode(chunk, {stream: !final}) + (final ? "\n" : "");
+    const newline = /\r\n|\r(?!$)|\n/g;
+    let start = 0;
+    for (const match of text.matchAll(newline)) {
+      const line = text.slice(start, match.index);
+      start = match.index + match[0].length;
+      if (!line) {
+        const name = this.eventName || "message";
+        const data = this.eventData;
+        this.eventData = this.eventName = "";
+        if (data) this.emit(new MessageEvent(name, {data: data.slice(0, -1), lastEventId: this.lastEventId, origin: deviceOrigin}));
+        if (this.readyState === this.CLOSED) return;
+        continue;
+      }
+      const colon = line.indexOf(":");
+      const field = colon < 0 ? line : line.slice(0, colon);
+      const value = colon < 0 ? "" : line.slice(colon + 1).replace(/^ /, "");
+      if (field === "data") this.eventData += `${value}\n`;
+      else if (field === "event") this.eventName = value;
+      else if (field === "id" && value.length <= 1024 && !/[\x00-\x1f\x7f\u0100-\uffff]/.test(value)) this.lastEventId = value;
+      else if (field === "retry" && /^\d+$/.test(value)) this.retry = Math.min(60000, Math.max(1000, Number(value)));
+      if (this.eventData.length > 1048576) break;
+    }
+    this.buffer = text.slice(start);
+    if (this.buffer.length > 1048576 || this.eventData.length > 1048576) {
+      this.close();
+      this.emit(new Event("error"));
+    }
+  }
+
+  close() {
+    if (this.readyState === this.CLOSED) return;
+    this.readyState = this.CLOSED;
+    clearTimeout(this.timer);
+    streams.delete(this.id);
+    send("events", {id: this.id, event: "close"});
+  }
+}
+
+window.EventSource = DeviceEventSource;
+
+// SMLIGHT writes this UI marker before checking whether its login is enabled.
+const nativeCookie = Object.getOwnPropertyDescriptor(Document.prototype, "cookie");
+Object.defineProperty(document, "cookie", {
+  get: nativeCookie.get,
+  set(value) {
+    if (!/^SLZB_UI=1(?:;|$)/.test(value)) nativeCookie.set.call(this, value);
+  },
+});
+
 function revokeAssets() {
   for (const value of assets.values()) URL.revokeObjectURL(value);
   assets.clear();
@@ -257,6 +366,65 @@ async function asset(value, base, kind) {
   const url = URL.createObjectURL(blob);
   assets.set(key, url);
   return url;
+}
+
+async function prepareModules(scripts, base) {
+  const entries = new Map();
+  const modules = scripts.filter((script) => script.type.toLowerCase() === "module");
+  if (!modules.length) return entries;
+  const lexer = createModuleLexer();
+  await lexer.init;
+  const graph = new Map();
+  let size = 0;
+
+  async function visit(path, inline) {
+    if (graph.has(path)) return;
+    if (graph.size >= 64) throw new TypeError("Too many device modules");
+    graph.set(path, null);
+    try {
+      let source = inline;
+      let resourcePath = path;
+      if (source === undefined) {
+        const response = await responseFor(path);
+        if (response.status < 200 || response.status >= 300) throw new TypeError("Device module unavailable");
+        resourcePath = response.path || path;
+        source = decodeText(response);
+      }
+      size += source.length;
+      if (size > 16 * 1024 * 1024) throw new TypeError("Device module graph too large");
+      const [imports] = lexer.parse(source);
+      for (const item of imports.reverse()) {
+        if (!item.n) continue;
+        try {
+          if (!/^(?:\/|\.{1,2}\/|https?:)/i.test(item.n)) throw new TypeError("Unsupported module specifier");
+          const dependency = localPath(item.n, resourcePath);
+          await visit(dependency);
+          const from = item.d < 0 ? item.s - 1 : item.s;
+          const to = item.d < 0 ? item.e + 1 : item.e;
+          source = source.slice(0, from) + JSON.stringify(new URL(dependency, deviceOrigin).href) + source.slice(to);
+        } catch (error) {
+          if (item.d < 0) throw error;
+        }
+      }
+      const url = URL.createObjectURL(new Blob([source], {type: "text/javascript"}));
+      assets.set(`module:${path}`, url);
+      graph.set(path, url);
+    } catch (error) {
+      graph.delete(path);
+      throw error;
+    }
+  }
+
+  for (const [index, script] of modules.entries()) {
+    const path = script.hasAttribute("src") ? localPath(script.getAttribute("src"), base) : `${base}#proxy-module-${index}`;
+    await visit(path, script.hasAttribute("src") ? undefined : script.textContent);
+    entries.set(script, graph.get(path));
+  }
+  const map = document.createElement("script");
+  map.type = "importmap";
+  map.textContent = JSON.stringify({imports: Object.fromEntries([...graph].map(([path, url]) => [new URL(path, deviceOrigin).href, url]))});
+  document.head.append(map);
+  return entries;
 }
 
 // Script loaders can append their element before the upstream resource has arrived.
@@ -387,23 +555,27 @@ async function render(path, method = "GET", headers = {}, body, refreshes = 0) {
   document.documentElement.replaceWith(document.importNode(parsed.documentElement, true));
   currentPath = base;
   const scripts = [...document.querySelectorAll("script")];
+  const modules = await prepareModules(scripts, base);
   for (const oldScript of scripts) {
     const type = oldScript.getAttribute("type")?.toLowerCase();
-    if (type && !["text/javascript", "application/javascript", "application/ecmascript", "text/ecmascript"].includes(type)) continue;
+    if (type && !["module", "text/javascript", "application/javascript", "application/ecmascript", "text/ecmascript"].includes(type)) continue;
     const script = document.createElement("script");
     for (const attribute of oldScript.attributes) {
       if (attribute.name !== "src" && attribute.name !== "integrity" && attribute.name !== "nonce") script.setAttribute(attribute.name, attribute.value);
     }
-    if (oldScript.hasAttribute("src")) {
+    if (type === "module" || oldScript.hasAttribute("src")) {
       try {
-        const source = await asset(oldScript.getAttribute("src"), base, "script");
+        const source = modules.get(oldScript) || await asset(oldScript.getAttribute("src"), base, "script");
         script.src = source;
         script.async = false;
         // LuCI discovers its module directory from the original script element.
         oldScript.type = "application/x-device-script";
         oldScript.removeAttribute("id");
-        await new Promise((resolve) => { script.onload = resolve; script.onerror = resolve; oldScript.after(script); });
-      } catch { oldScript.remove(); }
+        await new Promise((resolve, reject) => { script.onload = resolve; script.onerror = reject; oldScript.after(script); });
+      } catch (error) {
+        oldScript.remove();
+        if (type === "module") throw error;
+      }
     } else {
       script.textContent = oldScript.textContent;
       oldScript.replaceWith(script);
@@ -477,7 +649,11 @@ function installStorage(name, entries) {
     setItem(key, value) {
       key = String(key);
       value = String(value);
-      if (key.length > 4096 || value.length > 4096 || (!values.has(key) && values.size === 128)) {
+      let size = key.length + value.length;
+      for (const [existingKey, existingValue] of values) {
+        if (existingKey !== key) size += existingKey.length + existingValue.length;
+      }
+      if (key.length > 4096 || size > storageLimit || (!values.has(key) && values.size === 128)) {
         throw new DOMException("Storage quota exceeded", "QuotaExceededError");
       }
       values.set(key, value);
@@ -504,6 +680,7 @@ addEventListener("message", (event) => {
   }
   port.onmessage = ({ data }) => {
     if (data?.type === "socket") sockets.get(data.id)?.receive(data);
+    if (data?.type === "events") streams.get(data.id)?.receive(data);
     if (data?.type === "response") {
       const pending = requests.get(data.id);
       if (!pending) return;

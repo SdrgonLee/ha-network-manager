@@ -15,6 +15,7 @@ MAX_REQUEST_SIZE = 16 * 1024 * 1024
 MAX_RESPONSE_SIZE = 16 * 1024 * 1024
 METHODS = {"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"}
 PASSTHROUGH_HEADERS = {"Accept-Language", "User-Agent"}
+DEVICE_METADATA_HEADERS = ("devRev_set", "devType_set")
 ASCII_URL_SAFE = "/?:@&=+$,;~-._!()*'"
 
 
@@ -62,6 +63,7 @@ class ProxySession:
         self.monitor = None
         self.requests = asyncio.Semaphore(8)
         self.sockets = set()
+        self.event_streams = set()
 
     async def start(self):
         if (
@@ -147,6 +149,10 @@ class ProxySession:
                     if "\r" in content_type or "\n" in content_type:
                         content_type = "application/octet-stream"
                     response_headers["X-HANM-Content-Type"] = content_type
+                    for name in DEVICE_METADATA_HEADERS:
+                        value = upstream.headers.get(name, "")
+                        if len(value) <= 8 and value.isascii() and value.isdecimal():
+                            response_headers[f"X-HANM-{name}"] = value
                     location = upstream.headers.get("Location") if upstream.status in (301, 302, 303, 307, 308) else None
                     if location:
                         try:
@@ -209,9 +215,73 @@ class ProxySession:
         finally:
             self.sockets.discard(ws)
 
+    async def event_stream(self, request, path, last_event_id, lease):
+        if not self.client or self.client.closed:
+            raise web.HTTPGone()
+        if len(self.event_streams) >= 2:
+            raise web.HTTPServiceUnavailable()
+        task = asyncio.current_task()
+        self.event_streams.add(task)
+        response = None
+        watcher = None
+        try:
+            async def watch_disconnect():
+                while True:
+                    await asyncio.sleep(0.5)
+                    if request.transport is None or request.transport.is_closing():
+                        task.cancel()
+                        return
+
+            watcher = asyncio.create_task(watch_disconnect())
+            target = self.origin_url + path
+            headers = {"Accept": "text/event-stream", "Origin": self.origin_url, "Referer": self.origin_url + "/"}
+            if last_event_id is not None:
+                headers["Last-Event-ID"] = last_event_id
+            async with asyncio.timeout(lease):
+                async with self.client.get(
+                    target, headers=headers, allow_redirects=False, ssl=self.tls,
+                    timeout=ClientTimeout(total=None, connect=8, sock_read=None),
+                    max_line_size=8190, max_field_size=8190,
+                ) as upstream:
+                    if upstream.status == 204:
+                        return web.Response(status=204)
+                    if upstream.status != 200 or upstream.headers.get("Content-Type", "").split(";", 1)[0].strip().lower() != "text/event-stream":
+                        raise web.HTTPBadGateway()
+                    response = web.StreamResponse(status=200, headers={
+                        "Content-Type": "text/event-stream; charset=utf-8",
+                        "Cache-Control": "no-cache",
+                        "X-Accel-Buffering": "no",
+                    })
+                    await response.prepare(request)
+                    async for chunk in upstream.content.iter_chunked(65536):
+                        await response.write(chunk)
+                    await response.write_eof()
+                    return response
+        except (ClientConnectorCertificateError, ServerFingerprintMismatch):
+            if response and response.prepared:
+                return response
+            raise web.HTTPBadGateway(headers={"X-HANM-Error": "device-certificate"}) from None
+        except (ClientError, asyncio.TimeoutError):
+            if response and response.prepared:
+                return response
+            raise web.HTTPBadGateway() from None
+        except (ConnectionError, OSError):
+            if response and response.prepared:
+                return response
+            raise web.HTTPBadGateway() from None
+        finally:
+            if watcher:
+                watcher.cancel()
+                await asyncio.gather(watcher, return_exceptions=True)
+            self.event_streams.discard(task)
+
     async def stop(self):
         if self.monitor and self.monitor is not asyncio.current_task():
             self.monitor.cancel()
+        streams = tuple(task for task in self.event_streams if task is not asyncio.current_task())
+        for task in streams:
+            task.cancel()
         if self.client and not self.client.closed:
             await self.client.close()
+        await asyncio.gather(*streams, return_exceptions=True)
         await asyncio.gather(*(ws.close(code=1001) for ws in tuple(self.sockets)), return_exceptions=True)

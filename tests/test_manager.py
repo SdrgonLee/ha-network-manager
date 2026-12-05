@@ -218,6 +218,8 @@ class ReverseProxyTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_relay_scopes_identity_cookies_and_redirects(self):
         requests = []
+        finish_stream = asyncio.Event()
+        redirect_stream = False
 
         async def fixture(request):
             requests.append((request.path, dict(request.headers)))
@@ -235,6 +237,15 @@ class ReverseProxyTests(unittest.IsolatedAsyncioTestCase):
                 await ws.prepare(request)
                 await ws.send_str((await ws.receive_str()) + ":" + request.cookies.get("device", ""))
                 return ws
+            if request.path == "/events":
+                if redirect_stream:
+                    return web.HTTPFound("http://127.0.0.2/blocked")
+                stream = web.StreamResponse(headers={"Content-Type": "text/event-stream"})
+                await stream.prepare(request)
+                await stream.write(b"event: status\ndata: ready\n\n")
+                await asyncio.wait_for(finish_stream.wait(), timeout=3)
+                await stream.write(b"data: finished\n\n")
+                return stream
             return web.Response(text=request.cookies.get("device", "entry"), content_type="text/html")
 
         target = web.Application()
@@ -293,6 +304,26 @@ class ReverseProxyTests(unittest.IsolatedAsyncioTestCase):
                         self.assertNotIn("Authorization", requests[-1][1])
                         inside = await client.post("/api/relay", headers=relay | {"X-HANM-Path": "%2Finside"})
                         self.assertEqual(await inside.text(), "fixture")
+                        events = {"X-HANM-Resource": "event-stream", "X-HANM-Path": "%2Fevents"}
+                        self.assertEqual((await client.post("/api/relay", headers=other | events)).status, 404)
+                        self.assertEqual((await client.post("/api/relay", headers=user | events)).status, 403)
+                        self.assertEqual((await client.post("/api/relay", headers=relay | events | {
+                            "X-HANM-Path": "%2F%2F127.0.0.2%2Fevents",
+                        })).status, 400)
+                        async with client.post("/api/relay", headers=relay | events | {
+                            "Cookie": "ha=fixture", "Authorization": "Bearer fixture", "X-HANM-Last-Event-Id": "a%20b",
+                        }) as stream:
+                            self.assertEqual((stream.status, stream.content_type), (200, "text/event-stream"))
+                            chunk = b"event: status\ndata: ready\n\n"
+                            self.assertEqual(await asyncio.wait_for(stream.content.readexactly(len(chunk)), 2), chunk)
+                            self.assertEqual(requests[-1][0], "/events")
+                            self.assertEqual(requests[-1][1].get("Cookie"), "device=fixture")
+                            self.assertEqual(requests[-1][1].get("Last-Event-ID"), "a b")
+                            self.assertNotIn("Authorization", requests[-1][1])
+                            finish_stream.set()
+                            self.assertEqual(await stream.read(), b"data: finished\n\n")
+                        redirect_stream = True
+                        self.assertEqual((await client.post("/api/relay", headers=relay | events)).status, 502)
                         self.assertEqual((await client.post("/api/relay", headers=relay | {"X-HANM-Path": "%2Foutside"})).status, 502)
                         for destination in ("//127.0.0.1/inside", "http://127.0.0.2/inside", "/\\127.0.0.2/inside"):
                             invalid = await client.post("/api/relay", headers=relay | {"X-HANM-Path": quote(destination, safe="")})

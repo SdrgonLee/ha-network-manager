@@ -47,14 +47,16 @@ Android 뒤로가기는 Proxy Mode에서 장비의 이전 페이지로 이동합
 
 검증한 ipTIME Flutter 버전에서 요청하는 Noto Sans KR은 App 이미지에 포함된 동일한 파일로 제공합니다. App은 이 글꼴을 외부 CDN에서 내려받지 않습니다. [글꼴 라이선스](app/assets/noto-sans-kr-OFL.txt)
 
-HTTP Basic·Digest 인증 팝업, JavaScript의 `document.cookie`로만 발급하는 로그인, 동기 XHR, ES 모듈, 중첩 프레임, 스크립트의 `location` 변경 및 동적으로 삽입되는 일부 리소스는 Browser Mode가 필요할 수 있습니다. 장비와 펌웨어별 호환성은 실제 화면에서 확인합니다.
+같은 장비의 ES 모듈은 정적 가져오기와 문자열 리터럴 `import()`를 지원합니다. 모듈 주소 분석에 [es-module-lexer 1.7.0 (MIT)](app/assets/es-module-lexer-LICENSE.txt)을 포함합니다. `EventSource`는 등록 장비의 `/events` 경로만 중계합니다.
+
+HTTP Basic·Digest 인증 팝업, JavaScript의 `document.cookie`로만 발급하는 로그인, 동기 XHR, 실행 중 계산되는 모듈 주소, 중첩 프레임, 스크립트의 `location` 변경 및 동적으로 삽입되는 일부 리소스는 Browser Mode가 필요할 수 있습니다. SMLIGHT 자체 로그인이 켜져 있으면 Browser Mode를 사용합니다. SMLIGHT에서 외부 서버가 제공하는 언어를 선택했으면 펌웨어가 내장 영어로 표시할 수 있으며, 별도 SVG 파일을 참조하는 아이콘은 일부 보이지 않을 수 있습니다. 장비와 펌웨어별 호환성은 실제 화면에서 확인합니다.
 
 ## 보안 경계
 
 - App은 TCP 연결의 실제 상대가 `172.30.32.2`일 때만 Supervisor가 생성한 사용자 ID와 관리자 그룹 헤더를 확인합니다. HTTP와 WebSocket에 같은 검사를 적용하고, 세션 토큰과 사용자 ID를 함께 확인합니다. Supervisor 2026.11.0부터 그룹 헤더를 지원합니다. [Supervisor Ingress 구현](https://github.com/home-assistant/supervisor/blob/2026.11.0/supervisor/api/ingress.py)
 - Chromium·화면 프로세스를 별도 Linux 사용자·네트워크·PID 네임스페이스로 실행합니다. 브라우저 측 네트워크에는 루프백만 있고, Unix 소켓의 SOCKS 중계가 선택 장비 하나의 숫자 IP와 TCP 포트만 연결합니다. 따라서 하위 리소스, HTTP 리다이렉션, 장비 WebSocket도 같은 목적지 제한을 받습니다.
 - Chromium의 사용자 네임스페이스 및 seccomp 샌드박스를 사용합니다. AppArmor를 강제 적용하며 Supervisor의 로컬 API 소켓을 차단합니다. 포트 매핑, 호스트 네트워크 및 별도 Linux capability를 사용하지 않습니다.
-- Proxy Mode는 Opaque Origin 프레임에서 장비 코드를 실행합니다. 프레임 전용 CSP를 HTTP 응답에도 적용하고, 상위 화면이 제한된 메시지 채널을 통해 인증된 요청을 중계합니다. HA 쿠키와 인증 헤더는 장비에 전달하지 않습니다. HTTP·WebSocket 연결은 등록 장비의 동일 IP·포트로 제한합니다. WebSocket 리다이렉션은 차단합니다. [참고 프로젝트와 라이선스](https://github.com/ashald/ha-local-web-ui/blob/main/LICENSE)
+- Proxy Mode는 Opaque Origin 프레임에서 장비 코드를 실행합니다. 프레임 전용 CSP를 HTTP 응답에도 적용하고, 상위 화면이 제한된 메시지 채널을 통해 인증된 요청을 중계합니다. HA 쿠키와 인증 헤더는 장비에 전달하지 않습니다. HTTP, WebSocket, 이벤트 스트림은 등록 장비의 동일 IP·포트로 제한합니다. WebSocket과 이벤트 스트림의 리다이렉션은 차단합니다. [참고 프로젝트와 라이선스](https://github.com/ashald/ha-local-web-ui/blob/main/LICENSE)
 - Proxy Mode에서는 장비 스크립트가 관리자 기기에서 실행됩니다. 모의 Chrome 격리 검증에서 부모 DOM과 직접 Fetch 접근은 차단됐지만, WebRTC 트래픽은 미등록 UDP 포트에 도달했습니다. App의 목적지 검사는 App이 중계하는 연결에 적용됩니다. 관리자 기기에서 출발하는 통신까지 제한해야 하는 장비에는 Browser Mode를 사용합니다. [CSP Level 3 WebRTC 통합 초안](https://w3c.github.io/webappsec-csp/#webrtc-integration)
 
 ## HAOS에서 확인

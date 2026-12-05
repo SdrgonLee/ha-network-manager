@@ -12,18 +12,20 @@ import shutil
 import signal
 import tempfile
 import time
+from urllib.parse import unquote
 
 from aiohttp import ClientError, WSMsgType, web
 
 from desktop import DISPLAY_NUMBER
 from policy import load_devices, supervisor_owner
 from proxy import proxy_connection
-from reverse_proxy import ProxySession
+from reverse_proxy import ProxySession, _relative_path
 
 
 APP_DIR = Path(__file__).resolve().parent
 UI_DIR = APP_DIR / "ui"
 FALLBACK_FONT = APP_DIR / "assets" / "noto-sans-kr.ttf"
+MODULE_LEXER = (APP_DIR / "assets" / "es-module-lexer.cjs").read_text(encoding="utf-8")
 NOVNC_DIR = Path("/usr/share/novnc")
 MDI_DIR = Path("/opt/mdi")
 X11_SOCKET_DIR = Path("/tmp/.X11-unix")
@@ -79,7 +81,8 @@ async def proxy_frame(_request):
     return web.Response(
         text='<!doctype html><html><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width, initial-scale=1">'
-        f"<script>{script}</script></head><body></body></html>",
+        f"<script>function createModuleLexer() {{ const exports = {{}};\n{MODULE_LEXER}\nreturn exports; }}\n"
+        f"{script}</script></head><body></body></html>",
         content_type="text/html",
     )
 
@@ -265,6 +268,28 @@ class NetworkManager:
             raise web.HTTPNotFound()
         if request.headers.get("X-HANM-Resource") == "local-font":
             return web.FileResponse(FALLBACK_FONT, headers={"X-HANM-Status": "200", "X-HANM-Content-Type": "font/ttf"})
+        if request.headers.get("X-HANM-Resource") == "event-stream":
+            if any(len(request.headers.getall(name, [])) > 1 for name in (
+                "X-HANM-Resource", "X-HANM-Path", "X-HANM-Last-Event-Id",
+            )):
+                raise web.HTTPBadRequest()
+            encoded_path = request.headers.get("X-HANM-Path", "")
+            if len(encoded_path) > 4096:
+                raise web.HTTPBadRequest()
+            path = _relative_path(encoded_path)
+            if path != "/events":
+                raise web.HTTPBadRequest()
+            encoded_last_event_id = request.headers.get("X-HANM-Last-Event-Id")
+            last_event_id = None
+            if encoded_last_event_id is not None:
+                try:
+                    last_event_id = unquote(encoded_last_event_id, errors="strict")
+                    last_event_id.encode("latin-1")
+                except (UnicodeError, ValueError):
+                    raise web.HTTPBadRequest() from None
+                if len(last_event_id) > 1024 or any(ord(character) < 32 or ord(character) == 127 for character in last_event_id):
+                    raise web.HTTPBadRequest()
+            return await session.event_stream(request, path, last_event_id, SCREEN_LEASE)
         return await session.request(request)
 
     async def relay_socket(self, request):
