@@ -257,6 +257,9 @@ class ReverseProxyTests(unittest.IsolatedAsyncioTestCase):
                 return web.Response(
                     text="status", headers={"respValuesArr": '{"zbStatus":"ok","uptime":"1m"}'},
                 )
+            if request.path == "/slow":
+                await asyncio.sleep(0.2)
+                return web.Response(text="slow")
             return web.Response(text=request.cookies.get("device", "entry"), content_type="text/html")
 
         target = web.Application()
@@ -315,6 +318,12 @@ class ReverseProxyTests(unittest.IsolatedAsyncioTestCase):
                         self.assertNotIn("Authorization", requests[-1][1])
                         inside = await client.post("/api/relay", headers=relay | {"X-HANM-Path": "%2Finside"})
                         self.assertEqual(await inside.text(), "fixture")
+                        burst = await asyncio.gather(*[
+                            client.post("/api/relay", headers=relay | {"X-HANM-Path": "%2Fslow"})
+                            for _ in range(12)
+                        ])
+                        self.assertEqual([response.status for response in burst], [200] * 12)
+                        self.assertEqual([await response.text() for response in burst], ["slow"] * 12)
                         status_values = await client.post(
                             "/api/relay", headers=relay | {"X-HANM-Path": "%2Fstatus-values"},
                         )

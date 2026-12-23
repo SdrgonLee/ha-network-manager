@@ -13,6 +13,8 @@ from aiohttp import (
 
 MAX_REQUEST_SIZE = 16 * 1024 * 1024
 MAX_RESPONSE_SIZE = 16 * 1024 * 1024
+MAX_CONCURRENT_REQUESTS = 8
+REQUEST_QUEUE_TIMEOUT = 15
 METHODS = {"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"}
 PASSTHROUGH_HEADERS = {"Accept-Language", "User-Agent"}
 DEVICE_METADATA_HEADERS = ("devRev_set", "devType_set")
@@ -63,7 +65,7 @@ class ProxySession:
         self.tls = Fingerprint(device.proxy_cert_sha256) if device.proxy_cert_sha256 else device.verify_ssl
         self.client = None
         self.monitor = None
-        self.requests = asyncio.Semaphore(8)
+        self.requests = asyncio.Semaphore(MAX_CONCURRENT_REQUESTS)
         self.sockets = set()
         self.event_streams = set()
 
@@ -114,9 +116,12 @@ class ProxySession:
         headers["Origin"] = self.origin_url
         headers["Referer"] = self.origin_url + "/"
 
-        if self.requests.locked():
-            raise web.HTTPTooManyRequests()
-        async with self.requests:
+        try:
+            async with asyncio.timeout(REQUEST_QUEUE_TIMEOUT):
+                await self.requests.acquire()
+        except TimeoutError:
+            raise web.HTTPTooManyRequests() from None
+        try:
             self.activity = time.monotonic()
             try:
                 body = bytearray()
@@ -187,6 +192,8 @@ class ProxySession:
                 raise web.HTTPBadGateway(headers={"X-HANM-Error": "device-certificate"}) from None
             except (ClientError, asyncio.TimeoutError):
                 raise web.HTTPBadGateway() from None
+        finally:
+            self.requests.release()
 
     async def websocket(self, ws, path, protocols, lease):
         target = self.origin_url + _relative_path(path)
