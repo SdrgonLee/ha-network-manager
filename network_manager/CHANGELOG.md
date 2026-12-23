@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.3
+
+- Proxy Mode에서 페이지 스크립트의 `document.cookie` 읽기·쓰기가 예외를 일으키지 않도록 현재 문서 메모리 기반으로 모사하고, 실제 장비 쿠키는 노출하지 않습니다.
+- 본문이 단일 iframe/frame 래퍼인 페이지와 `setAttribute("src", ...)` 방식으로 삽입하는 스크립트를 지원합니다.
+- Chrome 모의 Ingress에서 iframe 래퍼·쿠키·동적 스크립트·청크 로딩을 확인했습니다.
+
 ## 0.4.2
 
 - Proxy Mode에서 실행 중 추가되는 장비 스크립트와 청크가 원래 장비 주소를 기준으로 로드되도록 수정했습니다. `blob:` URL이 스크립트 주소로 노출되어 ipTIME Easy Mesh 관리툴 같은 SPA가 빈 화면으로 남던 문제를 해결했습니다.

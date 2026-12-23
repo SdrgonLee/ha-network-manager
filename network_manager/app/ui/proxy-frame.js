@@ -351,12 +351,39 @@ window.open = (input) => {
   return { closed: false, focus() {}, blur() {}, postMessage() {}, close() { this.closed = true; } };
 };
 
-// SMLIGHT writes this UI marker before checking whether its login is enabled.
-const nativeCookie = Object.getOwnPropertyDescriptor(Document.prototype, "cookie");
+// Opaque-origin documents cannot access the real cookie store. Keep page
+// cookies in memory instead of throwing while the device scripts initialize.
+const cookies = new Map();
 Object.defineProperty(document, "cookie", {
-  get: nativeCookie.get,
+  configurable: true,
+  get() {
+    return [...cookies].map(([name, value]) => `${name}=${value}`).join("; ");
+  },
   set(value) {
-    if (!/^SLZB_UI=1(?:;|$)/.test(value)) nativeCookie.set.call(this, value);
+    const [pair, ...attributes] = String(value).split(";");
+    // SMLIGHT writes this UI marker before checking whether its login is enabled.
+    if (/^SLZB_UI=1(?:;|$)/.test(value)) return;
+    const separator = pair.indexOf("=");
+    if (separator < 1) return;
+    const name = pair.slice(0, separator).trim();
+    const cookieValue = pair.slice(separator + 1).trim();
+    if (!name || name.length > 256 || cookieValue.length > 4096) return;
+    const expired = attributes.some((attribute) => {
+      const [key, ...rest] = attribute.trim().split("=");
+      const setting = rest.join("=").trim();
+      if (key.toLowerCase() === "max-age") return Number(setting) <= 0;
+      if (key.toLowerCase() === "expires") {
+        const time = Date.parse(setting);
+        return Number.isFinite(time) && time <= Date.now();
+      }
+      return false;
+    });
+    if (expired) {
+      cookies.delete(name);
+    } else if (cookies.has(name) || cookies.size < 64) {
+      cookies.delete(name);
+      cookies.set(name, cookieValue);
+    }
   },
 });
 
@@ -371,6 +398,16 @@ function hasPageContent() {
     if (!(node instanceof Element) || node.matches("script,style,link,template,noscript")) return false;
     return node.getBoundingClientRect().height > 0;
   });
+}
+
+function singleFrameSource(parsed) {
+  const frames = [...parsed.querySelectorAll("iframe[src], frame[src]")];
+  if (frames.length !== 1) return null;
+  const clone = parsed.body?.cloneNode(true);
+  if (!clone) return null;
+  clone.querySelectorAll("iframe, frame, script, style, link, meta, template, noscript").forEach((node) => node.remove());
+  if (clone.textContent.trim() || clone.querySelector("img, svg, canvas, video, audio, object, embed, input, button, select, textarea")) return null;
+  return frames[0].getAttribute("src")?.trim() || null;
 }
 
 async function asset(value, base, kind) {
@@ -483,6 +520,14 @@ Object.defineProperty(HTMLScriptElement.prototype, "src", {
     });
   },
 });
+const nativeSetAttribute = Element.prototype.setAttribute;
+HTMLScriptElement.prototype.setAttribute = function (name, value) {
+  if (String(name).toLowerCase() === "src") {
+    this.src = value;
+    return;
+  }
+  return nativeSetAttribute.call(this, name, value);
+};
 
 async function rewriteCss(css, base) {
   const urls = [...css.matchAll(/url\(\s*(?:"([^"]*)"|'([^']*)'|([^)]*))\s*\)/gi)];
@@ -560,8 +605,20 @@ async function render(path, method = "GET", headers = {}, body, refreshes = 0) {
     return render(localPath(destination, base), "GET", {}, undefined, refreshes + 1);
   }
   if (parsed.body?.tagName === "FRAMESET") {
+    const source = singleFrameSource(parsed);
+    if (source !== null) {
+      try {
+        return render(localPath(source, base), "GET", {}, undefined, refreshes + 1);
+      } catch {}
+    }
     send("unsupported");
     return;
+  }
+  const frameSource = singleFrameSource(parsed);
+  if (frameSource !== null) {
+    try {
+      return render(localPath(frameSource, base), "GET", {}, undefined, refreshes + 1);
+    } catch {}
   }
   parsed.querySelectorAll("base, meta[http-equiv], iframe, frame, object, embed").forEach((node) => node.remove());
 
