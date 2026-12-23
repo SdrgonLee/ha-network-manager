@@ -43,11 +43,11 @@ HA 관리자 계정으로 로그인해 **웹 UI 열기**를 선택합니다. 장
 
 Android 뒤로가기는 Proxy Mode에서 장비의 이전 페이지로 이동합니다. 장비의 첫 페이지와 Browser Mode에서는 장비 목록으로 돌아갑니다. Browser Mode에서 원격 페이지를 뒤로 이동하려면 화면 상단의 뒤로 버튼을 사용합니다. Proxy Mode 또는 인증서 검증 예외의 안내는 장비 목록에 있는 해당 카드의 느낌표를 누르면 표시합니다.
 
-같은 등록 Origin의 즉시 HTML 자동 이동, 단독 스크립트로 선언된 주소 이동, 일반 폼, 같은 등록 Origin을 향하는 `window.open()` 새 창 요청, 단일 iframe/frame 래퍼, 고전 JavaScript와 실행 중 추가되는 스크립트 청크, 실행 중 추가·변경되는 이미지와 스타일·스타일시트의 배경·폰트·아이콘 리소스, CSS, Fetch, 비동기 XHR, WebSocket과 서버 `Set-Cookie` 로그인으로 동작합니다. `window.open()`은 현재 장비 화면의 페이지 이동으로 처리하며, App의 뒤로가기로 이전 페이지에 돌아갑니다. 새로고침은 현재 장비 페이지를 GET으로 다시 요청합니다. 로그인 쿠키는 App 메모리에 저장하며, 페이지 저장소와 페이지 스크립트의 `document.cookie`는 현재 문서 메모리에서 모사합니다. 장비의 실제 쿠키는 스크립트에 노출하지 않습니다. 프록시는 10분간 요청이 없거나 시작 후 30분이 지나면 종료합니다. HTTP 요청·응답은 각각 최대 16 MiB입니다.
+같은 등록 Origin의 즉시 HTML 자동 이동, 단독 스크립트로 선언된 주소 이동, 일반 폼, 같은 등록 Origin을 향하는 `window.open()` 새 창 요청, 단일 iframe/frame 래퍼, 고전 JavaScript와 실행 중 추가되는 스크립트 청크, 실행 중 추가·변경되는 이미지·이미지 입력(`<input type="image">`)과 스타일·스타일시트의 배경·폰트·아이콘 리소스, CSS, Fetch, 비동기 XHR, WebSocket과 서버 `Set-Cookie` 로그인으로 동작합니다. `window.open()`은 현재 장비 화면의 페이지 이동으로 처리하며, App의 뒤로가기로 이전 페이지에 돌아갑니다. 새로고침은 현재 장비 페이지를 GET으로 다시 요청합니다. 로그인 쿠키는 App 메모리에 저장하며, 페이지 저장소와 페이지 스크립트의 `document.cookie`는 현재 문서 메모리에서 모사합니다. 장비의 실제 쿠키는 스크립트에 노출하지 않습니다. 프록시는 10분간 요청이 없거나 시작 후 30분이 지나면 종료합니다. HTTP 요청·응답은 각각 최대 16 MiB입니다.
 
 검증한 ipTIME Flutter 버전에서 요청하는 Noto Sans KR은 App 이미지에 포함된 동일한 파일로 제공합니다. App은 이 글꼴을 외부 CDN에서 내려받지 않습니다. [글꼴 라이선스](app/assets/noto-sans-kr-OFL.txt)
 
-같은 장비의 ES 모듈은 정적 가져오기와 문자열 리터럴 `import()`를 지원합니다. 모듈 주소 분석에 [es-module-lexer 1.7.0 (MIT)](app/assets/es-module-lexer-LICENSE.txt)을 포함합니다. `EventSource`는 등록 장비의 `/events` 경로만 중계합니다.
+같은 장비의 ES 모듈은 정적 가져오기와 문자열 리터럴 `import()`를 지원합니다. 모듈 주소 분석에 [es-module-lexer 1.7.0 (MIT)](app/assets/es-module-lexer-LICENSE.txt)을 포함합니다. `EventSource`는 등록 장비의 `/events` 경로만 중계합니다. SMLIGHT 관리 화면의 상태 값은 장비 응답 헤더 `respValuesArr`를 검증해 전달합니다.
 
 Proxy Mode는 Ingress 화면의 밝은 모드와 어두운 모드 설정을 장비 화면의 `prefers-color-scheme`에 전달합니다. SMLIGHT처럼 자체 테마 설정을 사용하는 장비는 장비 화면에서 테마를 선택합니다.
 

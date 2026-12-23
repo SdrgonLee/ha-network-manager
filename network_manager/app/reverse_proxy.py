@@ -16,6 +16,8 @@ MAX_RESPONSE_SIZE = 16 * 1024 * 1024
 METHODS = {"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"}
 PASSTHROUGH_HEADERS = {"Accept-Language", "User-Agent"}
 DEVICE_METADATA_HEADERS = ("devRev_set", "devType_set")
+DEVICE_VALUE_HEADER = "respValuesArr"
+MAX_VALUE_HEADER_SIZE = 8190
 ASCII_URL_SAFE = "/?:@&=+$,;~-._!()*'"
 
 
@@ -153,6 +155,12 @@ class ProxySession:
                         value = upstream.headers.get(name, "")
                         if len(value) <= 8 and value.isascii() and value.isdecimal():
                             response_headers[f"X-HANM-{name}"] = value
+                    value = upstream.headers.get(DEVICE_VALUE_HEADER, "")
+                    if (
+                        value and len(value) <= MAX_VALUE_HEADER_SIZE
+                        and value.isascii() and value.isprintable()
+                    ):
+                        response_headers[f"X-HANM-{DEVICE_VALUE_HEADER}"] = value
                     location = upstream.headers.get("Location") if upstream.status in (301, 302, 303, 307, 308) else None
                     if location:
                         try:

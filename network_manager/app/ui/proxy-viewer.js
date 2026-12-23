@@ -180,7 +180,7 @@ export function openProxyViewer(screen, session, showStatus, expired, recordPage
           reply.status = Number(response.headers.get("X-HANM-Status"));
           reply.contentType = response.headers.get("X-HANM-Content-Type") || "";
           reply.metadata = {};
-          for (const name of ["devrev_set", "devtype_set"]) {
+          for (const name of ["devrev_set", "devtype_set", "respvaluesarr"]) {
             const value = response.headers.get(`X-HANM-${name}`);
             if (value !== null) reply.metadata[name] = value;
           }

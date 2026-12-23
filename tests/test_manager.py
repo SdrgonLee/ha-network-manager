@@ -253,6 +253,10 @@ class ReverseProxyTests(unittest.IsolatedAsyncioTestCase):
                 await asyncio.wait_for(finish_stream.wait(), timeout=3)
                 await stream.write(b"data: finished\n\n")
                 return stream
+            if request.path == "/status-values":
+                return web.Response(
+                    text="status", headers={"respValuesArr": '{"zbStatus":"ok","uptime":"1m"}'},
+                )
             return web.Response(text=request.cookies.get("device", "entry"), content_type="text/html")
 
         target = web.Application()
@@ -311,6 +315,14 @@ class ReverseProxyTests(unittest.IsolatedAsyncioTestCase):
                         self.assertNotIn("Authorization", requests[-1][1])
                         inside = await client.post("/api/relay", headers=relay | {"X-HANM-Path": "%2Finside"})
                         self.assertEqual(await inside.text(), "fixture")
+                        status_values = await client.post(
+                            "/api/relay", headers=relay | {"X-HANM-Path": "%2Fstatus-values"},
+                        )
+                        self.assertEqual(
+                            status_values.headers["X-HANM-respValuesArr"],
+                            '{"zbStatus":"ok","uptime":"1m"}',
+                        )
+                        self.assertEqual(await status_values.text(), "status")
                         events = {"X-HANM-Resource": "event-stream", "X-HANM-Path": "%2Fevents"}
                         self.assertEqual((await client.post("/api/relay", headers=other | events)).status, 404)
                         self.assertEqual((await client.post("/api/relay", headers=user | events)).status, 403)

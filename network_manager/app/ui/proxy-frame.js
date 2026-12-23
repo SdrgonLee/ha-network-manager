@@ -530,16 +530,21 @@ HTMLScriptElement.prototype.setAttribute = function (name, value) {
 };
 
 const imageSource = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, "src");
+const inputSource = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "src");
 const imageLoads = new WeakMap();
+function setImageSource(element, value) {
+  if (element instanceof HTMLInputElement) inputSource.set.call(element, value);
+  else imageSource.set.call(element, value);
+}
 function relayImageSource(image, value) {
   const source = String(value);
   imageLoads.delete(image);
   if (!deviceOrigin || !port || !source) {
-    imageSource.set.call(image, value);
+    setImageSource(image, value);
     return;
   }
   if (/^(?:blob|data):/i.test(source)) {
-    imageSource.set.call(image, value);
+    setImageSource(image, value);
     return;
   }
   let original;
@@ -553,7 +558,7 @@ function relayImageSource(image, value) {
   asset(source, currentPath, "IMG").then((url) => {
     if (imageLoads.get(image) !== load) return;
     load.pending = false;
-    imageSource.set.call(image, url);
+    setImageSource(image, url);
   }).catch(() => {
     if (imageLoads.get(image) === load) imageLoads.delete(image);
   });
@@ -561,6 +566,13 @@ function relayImageSource(image, value) {
 Object.defineProperty(HTMLImageElement.prototype, "src", {
   ...imageSource,
   set(value) { relayImageSource(this, value); },
+});
+Object.defineProperty(HTMLInputElement.prototype, "src", {
+  ...inputSource,
+  set(value) {
+    if (this.type === "image") relayImageSource(this, value);
+    else inputSource.set.call(this, value);
+  },
 });
 HTMLImageElement.prototype.setAttribute = function (name, value) {
   const key = String(name).toLowerCase();
@@ -572,6 +584,22 @@ HTMLImageElement.prototype.setAttribute = function (name, value) {
     if (!this.hasAttribute("src")) {
       const candidate = String(value).split(",")[0].trim().split(/\s+/)[0];
       if (candidate) relayImageSource(this, candidate);
+    }
+    return;
+  }
+  return nativeSetAttribute.call(this, name, value);
+};
+HTMLInputElement.prototype.setAttribute = function (name, value) {
+  const key = String(name).toLowerCase();
+  if (key === "src" && this.type === "image") {
+    relayImageSource(this, value);
+    return;
+  }
+  if (key === "type") {
+    nativeSetAttribute.call(this, name, value);
+    if (this.type === "image" && this.hasAttribute("src")) {
+      const current = this.getAttribute("src");
+      if (current && !/^(?:blob|data):/i.test(current)) relayImageSource(this, current);
     }
     return;
   }
@@ -663,16 +691,20 @@ function relayStylesheetLink(link) {
     link.replaceWith(style);
   })().catch(() => {});
 }
+function isImageElement(element) {
+  return element instanceof HTMLImageElement
+    || (element instanceof HTMLInputElement && element.type === "image");
+}
 function processDynamicNode(node) {
   if (!deviceOrigin || !port || !node || node.nodeType !== Node.ELEMENT_NODE) return;
   const visit = (element) => {
-    if (element instanceof HTMLImageElement) relayImage(element);
+    if (isImageElement(element)) relayImage(element);
     else if (element instanceof HTMLStyleElement) relayStyleElement(element);
     else if (element instanceof HTMLLinkElement && /\bstylesheet\b/i.test(element.rel)) relayStylesheetLink(element);
     if (element.hasAttribute("style")) relayStyleAttribute(element);
   };
   visit(node);
-  for (const element of node.querySelectorAll("img, style, link, [style]")) visit(element);
+  for (const element of node.querySelectorAll("img, input[type=image], style, link, [style]")) visit(element);
 }
 let resourceObserver;
 function startResourceObserver() {
@@ -682,11 +714,13 @@ function startResourceObserver() {
     for (const mutation of mutations) {
       if (mutation.type === "attributes") {
         const target = mutation.target;
-        if (mutation.attributeName === "src" && target instanceof HTMLImageElement) {
+        if (mutation.attributeName === "src" && isImageElement(target)) {
           const src = target.getAttribute("src");
           if (src && !/^(?:blob|data):/i.test(src)) relayImage(target);
         } else if (mutation.attributeName === "srcset" && target instanceof HTMLImageElement) {
           if (target.hasAttribute("srcset")) relayImage(target);
+        } else if (mutation.attributeName === "type" && target instanceof HTMLInputElement) {
+          if (target.type === "image" && target.hasAttribute("src")) relayImage(target);
         } else if (mutation.attributeName === "style") {
           relayStyleAttribute(target);
         }
@@ -698,7 +732,7 @@ function startResourceObserver() {
   });
   resourceObserver.observe(document, {
     childList: true, subtree: true, attributes: true,
-    attributeFilter: ["src", "srcset", "style"],
+    attributeFilter: ["src", "srcset", "type", "style"],
   });
 }
 

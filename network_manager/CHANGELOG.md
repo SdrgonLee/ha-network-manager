@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.5
+
+- Proxy Mode에서 동적으로 생성되는 `<input type="image">` 아이콘과 `src`·`type`·`setAttribute` 변경을 중계하도록 수정했습니다. ipTIME Easy Mesh 관리툴의 장비·스테이션 아이콘이 깨지던 문제를 해결했습니다.
+- Proxy Mode에서 장비 응답 헤더 `respValuesArr`를 검증해 전달하도록 추가했습니다. SMLIGHT 관리 화면의 General status 값이 비어 있던 문제를 해결했습니다.
+
 ## 0.4.4
 
 - Proxy Mode에서 JavaScript가 실행 중 추가·변경하는 이미지와 스타일, 동적 스타일시트의 아이콘·배경·폰트 리소스를 등록 장비 중계로 변환하도록 수정했습니다. ipTIME Easy Mesh 관리툴의 장비 아이콘처럼 나중에 생성되는 이미지가 깨지던 문제를 해결했습니다.
