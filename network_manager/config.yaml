@@ -1,9 +1,10 @@
 name: HA Network Manager
-version: "0.4.0"
+version: "0.4.1"
 slug: network_manager
 description: Open registered LAN management pages from Home Assistant Ingress.
 arch:
   - amd64
+image: "ghcr.io/sdrgonlee/ha-network-manager"
 stage: experimental
 startup: application
 init: true

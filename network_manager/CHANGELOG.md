@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.1
+
+- GitHub Actions에서 릴리스 버전의 amd64 이미지를 빌드해 GitHub Container Registry에 게시하고, App 설치·업데이트 시 Supervisor가 미리 빌드된 이미지를 내려받도록 개선했습니다.
+- `build.yaml` 대신 `Dockerfile`과 `config.yaml`의 이미지 정보를 사용합니다.
+
 ## 0.4.0
 
 - Proxy Mode에서 같은 등록 Origin의 `window.open()` 새 창 요청을 현재 장비 화면의 페이지 이동으로 처리합니다. 다른 Origin·포트·스킴과 `about:blank` 팝업은 차단합니다.

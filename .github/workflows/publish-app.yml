@@ -1,0 +1,87 @@
+name: Publish app image
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    name: Build and publish amd64 image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      id-token: write
+      packages: write
+    steps:
+      - name: Check out the release
+        uses: actions/checkout@v7.0.1
+
+      - name: Read app metadata
+        id: info
+        uses: home-assistant/actions/helpers/info@07f46fd2e19967768b5fd3000f91f857452b767c # 2026.11.0
+        with:
+          path: ./network_manager
+
+      - name: Validate version and image
+        id: metadata
+        shell: bash
+        env:
+          APP_VERSION: ${{ steps.info.outputs.version }}
+          APP_IMAGE: ${{ steps.info.outputs.image }}
+          APP_ARCHITECTURES: ${{ steps.info.outputs.architectures }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          set -euo pipefail
+          version="$(jq -r '.' <<< "${APP_VERSION}")"
+          image="$(jq -r '.' <<< "${APP_IMAGE}")"
+          architectures="$(jq -r 'join(",")' <<< "${APP_ARCHITECTURES}")"
+          if [[ ! "${version}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Invalid app version: ${version}"
+            exit 1
+          fi
+          if [[ "${image}" != "ghcr.io/sdrgonlee/ha-network-manager" ]]; then
+            echo "::error::Unexpected app image: ${image}"
+            exit 1
+          fi
+          if [[ "${architectures}" != "amd64" ]]; then
+            echo "::error::Unexpected app architectures: ${architectures}"
+            exit 1
+          fi
+          if [[ -n "${RELEASE_TAG}" && "${RELEASE_TAG}" != "v${version}" ]]; then
+            echo "::error::Release tag ${RELEASE_TAG} does not match config version ${version}"
+            exit 1
+          fi
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+          echo "image=${image}" >> "$GITHUB_OUTPUT"
+
+      - name: Build and publish image
+        id: build
+        uses: home-assistant/builder/actions/build-image@2026.09.0
+        with:
+          arch: amd64
+          context: ./network_manager
+          container-registry-password: ${{ secrets.GITHUB_TOKEN }}
+          image: ${{ steps.metadata.outputs.image }}
+          image-tags: ${{ steps.metadata.outputs.version }}
+          push: "true"
+          skip-existing: ${{ steps.metadata.outputs.version }}
+          version: ${{ steps.metadata.outputs.version }}
+
+      - name: Write build summary
+        if: steps.build.outputs.digest != ''
+        env:
+          IMAGE: ${{ steps.metadata.outputs.image }}
+          VERSION: ${{ steps.metadata.outputs.version }}
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          {
+            echo "### App image"
+            echo
+            echo "- Image: \`${IMAGE}:${VERSION}\`"
+            echo "- Digest: \`${DIGEST}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
