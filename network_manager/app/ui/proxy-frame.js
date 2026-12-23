@@ -47,6 +47,10 @@ function localPath(value, base = currentPath) {
   return `${url.pathname}${url.search}`;
 }
 
+function absoluteDeviceUrl(value, base = currentPath) {
+  return new URL(localPath(value, base), deviceOrigin).href;
+}
+
 async function responseFor(path, method = "GET", headers, body, redirects = 0) {
   if (redirects > 10) throw new TypeError("Too many redirects");
   const response = await request(path, method, headers, body);
@@ -454,12 +458,24 @@ Object.defineProperty(HTMLScriptElement.prototype, "src", {
       scriptSource.set.call(this, value);
       return;
     }
-    const load = {source};
+    let original;
+    try {
+      original = absoluteDeviceUrl(source);
+    } catch {
+      const load = {};
+      scriptLoads.set(this, load);
+      Promise.resolve().then(() => {
+        if (scriptLoads.get(this) !== load) return;
+        scriptLoads.delete(this);
+        this.dispatchEvent(new Event("error"));
+      });
+      return;
+    }
+    const load = {source: original};
     scriptLoads.set(this, load);
     asset(source, currentPath, "script").then((url) => {
       if (scriptLoads.get(this) !== load) return;
       scriptSource.set.call(this, url);
-      scriptLoads.delete(this);
     }).catch(() => {
       if (scriptLoads.get(this) !== load) return;
       scriptLoads.delete(this);
@@ -580,9 +596,19 @@ async function render(path, method = "GET", headers = {}, body, refreshes = 0) {
     }
     if (type === "module" || oldScript.hasAttribute("src")) {
       try {
-        const source = modules.get(oldScript) || await asset(oldScript.getAttribute("src"), base, "script");
-        script.src = source;
+        const sourceValue = oldScript.getAttribute("src");
+        const source = modules.get(oldScript) || await asset(sourceValue, base, "script");
         script.async = false;
+        if (sourceValue !== null) {
+          let original;
+          try {
+            original = absoluteDeviceUrl(sourceValue, base);
+          } catch {}
+          if (original) scriptLoads.set(script, {source: original});
+          scriptSource.set.call(script, source);
+        } else {
+          script.src = source;
+        }
         // LuCI discovers its module directory from the original script element.
         oldScript.type = "application/x-device-script";
         oldScript.removeAttribute("id");

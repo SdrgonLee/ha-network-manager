@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.2
+
+- Proxy Mode에서 실행 중 추가되는 장비 스크립트와 청크가 원래 장비 주소를 기준으로 로드되도록 수정했습니다. `blob:` URL이 스크립트 주소로 노출되어 ipTIME Easy Mesh 관리툴 같은 SPA가 빈 화면으로 남던 문제를 해결했습니다.
+
 ## 0.4.1
 
 - GitHub Actions에서 릴리스 버전의 amd64 이미지를 빌드해 GitHub Container Registry에 게시하고, App 설치·업데이트 시 Supervisor가 미리 빌드된 이미지를 내려받도록 개선했습니다.
