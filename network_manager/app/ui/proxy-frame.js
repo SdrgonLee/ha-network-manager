@@ -529,6 +529,72 @@ HTMLScriptElement.prototype.setAttribute = function (name, value) {
   return nativeSetAttribute.call(this, name, value);
 };
 
+const imageSource = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, "src");
+const imageLoads = new WeakMap();
+function relayImageSource(image, value) {
+  const source = String(value);
+  imageLoads.delete(image);
+  if (!deviceOrigin || !port || !source) {
+    imageSource.set.call(image, value);
+    return;
+  }
+  if (/^(?:blob|data):/i.test(source)) {
+    imageSource.set.call(image, value);
+    return;
+  }
+  let original;
+  try {
+    original = absoluteDeviceUrl(source);
+  } catch {
+    return;
+  }
+  const load = {source: original, pending: true};
+  imageLoads.set(image, load);
+  asset(source, currentPath, "IMG").then((url) => {
+    if (imageLoads.get(image) !== load) return;
+    load.pending = false;
+    imageSource.set.call(image, url);
+  }).catch(() => {
+    if (imageLoads.get(image) === load) imageLoads.delete(image);
+  });
+}
+Object.defineProperty(HTMLImageElement.prototype, "src", {
+  ...imageSource,
+  set(value) { relayImageSource(this, value); },
+});
+HTMLImageElement.prototype.setAttribute = function (name, value) {
+  const key = String(name).toLowerCase();
+  if (key === "src") {
+    relayImageSource(this, value);
+    return;
+  }
+  if (key === "srcset") {
+    if (!this.hasAttribute("src")) {
+      const candidate = String(value).split(",")[0].trim().split(/\s+/)[0];
+      if (candidate) relayImageSource(this, candidate);
+    }
+    return;
+  }
+  return nativeSetAttribute.call(this, name, value);
+};
+function relayImage(image) {
+  if (!deviceOrigin || !port) return;
+  const src = image.getAttribute("src");
+  const srcset = image.getAttribute("srcset");
+  if (srcset) image.removeAttribute("srcset");
+  let candidate = src;
+  if (!candidate && srcset) candidate = srcset.split(",")[0].trim().split(/\s+/)[0];
+  if (!candidate || /^(?:blob|data):/i.test(candidate)) return;
+  let original;
+  try {
+    original = absoluteDeviceUrl(candidate);
+  } catch {
+    return;
+  }
+  if (imageLoads.get(image)?.source === original) return;
+  relayImageSource(image, candidate);
+}
+
 async function rewriteCss(css, base) {
   const urls = [...css.matchAll(/url\(\s*(?:"([^"]*)"|'([^']*)'|([^)]*))\s*\)/gi)];
   let result = css;
@@ -543,6 +609,97 @@ async function rewriteCss(css, base) {
     }
   }
   return result;
+}
+
+const styleTextLoads = new WeakMap();
+const styleAttributeLoads = new WeakMap();
+const stylesheetLinks = new WeakSet();
+function relayStyleElement(style) {
+  if (!deviceOrigin || !port) return;
+  const text = style.textContent;
+  if (!text || !/url\(/i.test(text)) return;
+  const base = style.dataset.hanmStylesheet || currentPath;
+  if (styleTextLoads.get(style)?.text === text) return;
+  const load = {text};
+  styleTextLoads.set(style, load);
+  rewriteCss(text, base).then((rewritten) => {
+    if (styleTextLoads.get(style) !== load) return;
+    if (rewritten !== text && style.textContent === text) style.textContent = rewritten;
+    styleTextLoads.delete(style);
+  }).catch(() => {
+    if (styleTextLoads.get(style) === load) styleTextLoads.delete(style);
+  });
+}
+function relayStyleAttribute(element) {
+  if (!deviceOrigin || !port || !element.hasAttribute("style")) return;
+  const text = element.getAttribute("style");
+  if (!text || !/url\(/i.test(text)) return;
+  if (styleAttributeLoads.get(element)?.text === text) return;
+  const load = {text};
+  styleAttributeLoads.set(element, load);
+  rewriteCss(text, currentPath).then((rewritten) => {
+    if (styleAttributeLoads.get(element) !== load) return;
+    if (rewritten !== text && element.getAttribute("style") === text) {
+      nativeSetAttribute.call(element, "style", rewritten);
+    }
+    styleAttributeLoads.delete(element);
+  }).catch(() => {
+    if (styleAttributeLoads.get(element) === load) styleAttributeLoads.delete(element);
+  });
+}
+function relayStylesheetLink(link) {
+  if (!deviceOrigin || !port || stylesheetLinks.has(link)) return;
+  const href = link.getAttribute("href");
+  if (!href) return;
+  stylesheetLinks.add(link);
+  (async () => {
+    const path = localPath(href, currentPath);
+    const response = await responseFor(path);
+    if (response.status < 200 || response.status >= 300) return;
+    const style = document.createElement("style");
+    if (link.media) style.media = link.media;
+    style.dataset.hanmStylesheet = response.path || path;
+    style.textContent = await rewriteCss(decodeText(response), style.dataset.hanmStylesheet);
+    link.replaceWith(style);
+  })().catch(() => {});
+}
+function processDynamicNode(node) {
+  if (!deviceOrigin || !port || !node || node.nodeType !== Node.ELEMENT_NODE) return;
+  const visit = (element) => {
+    if (element instanceof HTMLImageElement) relayImage(element);
+    else if (element instanceof HTMLStyleElement) relayStyleElement(element);
+    else if (element instanceof HTMLLinkElement && /\bstylesheet\b/i.test(element.rel)) relayStylesheetLink(element);
+    if (element.hasAttribute("style")) relayStyleAttribute(element);
+  };
+  visit(node);
+  for (const element of node.querySelectorAll("img, style, link, [style]")) visit(element);
+}
+let resourceObserver;
+function startResourceObserver() {
+  resourceObserver?.disconnect();
+  resourceObserver = new MutationObserver((mutations) => {
+    if (!deviceOrigin || !port) return;
+    for (const mutation of mutations) {
+      if (mutation.type === "attributes") {
+        const target = mutation.target;
+        if (mutation.attributeName === "src" && target instanceof HTMLImageElement) {
+          const src = target.getAttribute("src");
+          if (src && !/^(?:blob|data):/i.test(src)) relayImage(target);
+        } else if (mutation.attributeName === "srcset" && target instanceof HTMLImageElement) {
+          if (target.hasAttribute("srcset")) relayImage(target);
+        } else if (mutation.attributeName === "style") {
+          relayStyleAttribute(target);
+        }
+      } else if (mutation.type === "childList") {
+        if (mutation.target instanceof HTMLStyleElement) relayStyleElement(mutation.target);
+        for (const node of mutation.addedNodes) processDynamicNode(node);
+      }
+    }
+  });
+  resourceObserver.observe(document, {
+    childList: true, subtree: true, attributes: true,
+    attributeFilter: ["src", "srcset", "style"],
+  });
 }
 
 // Flutter loads fonts through FontFace rather than through a stylesheet.
@@ -642,6 +799,7 @@ async function render(path, method = "GET", headers = {}, body, refreshes = 0) {
   document.title = parsed.title;
   document.documentElement.replaceWith(document.importNode(parsed.documentElement, true));
   currentPath = base;
+  startResourceObserver();
   const scripts = [...document.querySelectorAll("script")];
   const modules = await prepareModules(scripts, base);
   for (const oldScript of scripts) {
