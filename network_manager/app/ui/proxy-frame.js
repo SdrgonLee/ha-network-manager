@@ -333,6 +333,20 @@ class DeviceEventSource extends EventTarget {
 
 window.EventSource = DeviceEventSource;
 
+// New windows cannot use the opaque-origin relay, so same-origin popups
+// navigate the current device frame instead.
+window.open = (input) => {
+  if (!port || !deviceOrigin || input === undefined || input === null || input === "") return null;
+  let path;
+  try {
+    path = localPath(String(input));
+  } catch {
+    return null;
+  }
+  send("navigate", { path });
+  return { closed: false, focus() {}, blur() {}, postMessage() {}, close() { this.closed = true; } };
+};
+
 // SMLIGHT writes this UI marker before checking whether its login is enabled.
 const nativeCookie = Object.getOwnPropertyDescriptor(Document.prototype, "cookie");
 Object.defineProperty(document, "cookie", {

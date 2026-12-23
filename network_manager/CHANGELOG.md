@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.0
+
+- Proxy Mode에서 같은 등록 Origin의 `window.open()` 새 창 요청을 현재 장비 화면의 페이지 이동으로 처리합니다. 다른 Origin·포트·스킴과 `about:blank` 팝업은 차단합니다.
+- Browser Mode에서 장비가 여는 새 창을 격리된 Chromium 안에서 허용하고, 등록 장비 IP·포트 제한을 유지합니다.
+- Chrome 모의 Ingress에서 같은 Origin 이동과 다른 Origin·`about:blank` 차단을 확인했습니다.
+
 ## 0.3.6
 
 - Proxy Mode의 장비 화면에 밝은 모드와 어두운 모드 설정을 전달하고, 스타일시트의 `media` 조건을 보존합니다.

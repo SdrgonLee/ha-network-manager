@@ -4,7 +4,7 @@
   "BackgroundModeEnabled": false,
   "BrowserSignin": 0,
   "DefaultNotificationsSetting": 2,
-  "DefaultPopupsSetting": 2,
+  "DefaultPopupsSetting": 1,
   "DevToolsAvailability": 2,
   "DownloadRestrictions": 3,
   "PasswordManagerEnabled": false,

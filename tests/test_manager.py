@@ -2,6 +2,7 @@ import asyncio
 import gzip
 import hashlib
 from ipaddress import ip_address
+import json
 from pathlib import Path
 import shutil
 import ssl
@@ -67,6 +68,11 @@ class ConfigTests(unittest.TestCase):
                 load_devices({"ha_host_ips": ["192.168.90.10"], "devices": [{"name": "Device", "url": url}]})
         with self.assertRaises(ValueError):
             load_devices({"devices": [{"name": "Device", "url": "http://192.168.90.20"}]})
+
+    def test_browser_mode_allows_device_popups(self):
+        policy = json.loads((ROOT / "network_manager" / "app" / "chromium-policy.json").read_text(encoding="utf-8"))
+        self.assertEqual(policy["DefaultPopupsSetting"], 1)
+        self.assertEqual(policy["DefaultNotificationsSetting"], 2)
 
     def test_proxy_certificate_fingerprint_config(self):
         options = {"ha_host_ips": ["192.168.90.10"], "devices": [{
