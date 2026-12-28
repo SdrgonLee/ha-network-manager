@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Network Manager</title>
   <link rel="stylesheet" href="./mdi/css/materialdesignicons.min.css">
-  <link rel="stylesheet" href="./style.css?v=0.4.6">
-  <script type="module" src="./app.js?v=0.4.6"></script>
+  <link rel="stylesheet" href="./style.css?v=0.4.7">
+  <script type="module" src="./app.js?v=0.4.7"></script>
 </head>
 <body>
   <main id="app">
@@ -24,12 +24,14 @@
     </section>
     <section id="viewer" hidden>
       <div class="toolbar">
-        <button id="leave" type="button"><span class="mdi mdi-view-grid-outline" aria-hidden="true"></span><span class="leave-label" data-label="devices">Devices</span></button>
-        <h2 id="device-name"></h2>
-        <div class="controls">
+        <div class="toolbar-left">
+          <button id="leave" type="button"><span class="mdi mdi-home-outline" aria-hidden="true"></span></button>
           <button type="button" data-key="back"><span class="mdi mdi-arrow-left" aria-hidden="true"></span></button>
           <button type="button" data-key="forward"><span class="mdi mdi-arrow-right" aria-hidden="true"></span></button>
           <button type="button" data-key="refresh"><span class="mdi mdi-refresh" aria-hidden="true"></span></button>
+          <h2 id="device-name"></h2>
+        </div>
+        <div class="controls">
           <button type="button" id="keyboard" aria-controls="keyboard-panel" aria-expanded="false"><span class="mdi mdi-keyboard-outline" aria-hidden="true"></span></button>
           <button type="button" id="switch-browser" hidden><span class="mdi mdi-monitor-arrow-down" aria-hidden="true"></span></button>
           <button type="button" id="fullscreen"><span class="mdi mdi-fullscreen" aria-hidden="true"></span></button>

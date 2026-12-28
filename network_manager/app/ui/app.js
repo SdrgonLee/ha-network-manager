@@ -1,6 +1,6 @@
 const translations = {
   en: {
-    devices: "Devices", empty: "Register devices in the app configuration.",
+    devices: "Devices", home: "Home", empty: "Register devices in the app configuration.",
     config: "Review the device list and HA host IPs in the app configuration.",
     loading: "Loading devices…", starting: "Starting browser…", connecting: "Connecting to the browser…",
     busy: "A browser session is already active. Close it or wait for it to expire.",
@@ -15,7 +15,7 @@ const translations = {
     warnings: "Device warnings", close: "Close",
   },
   ko: {
-    devices: "장비 목록", empty: "App 구성에서 장비를 등록하십시오.",
+    devices: "장비 목록", home: "홈", empty: "App 구성에서 장비를 등록하십시오.",
     config: "App 구성의 장비 목록과 HA 호스트 IP를 확인하십시오.",
     loading: "장비 목록을 불러오는 중입니다.", starting: "브라우저를 시작하는 중입니다.",
     connecting: "브라우저에 연결하는 중입니다.",
@@ -77,7 +77,7 @@ function setLanguage() {
     target.title = target.getAttribute("aria-label");
   }
   for (const target of document.querySelectorAll("[data-key], #keyboard, #fullscreen, #leave, #switch-browser")) {
-    const label = labels[target.dataset.key || ({leave: "devices", "switch-browser": "browser"}[target.id] ?? target.id)];
+    const label = labels[target.dataset.key || ({leave: "home", "switch-browser": "browser"}[target.id] ?? target.id)];
     target.title = label;
     target.setAttribute("aria-label", label);
   }
@@ -213,7 +213,7 @@ async function showViewer(device, session, RFB) {
   viewer.hidden = false;
   showStatus(proxy ? "proxyLoading" : "connecting");
   if (proxy) {
-    const {openProxyViewer} = await import("./proxy-viewer.js?v=0.4.6");
+    const {openProxyViewer} = await import("./proxy-viewer.js?v=0.4.7");
     if (session.token === token && !closing) {
       proxyViewer = openProxyViewer(screen, session, showStatus, () => showDevices("expired"), recordDevicePage);
     }
