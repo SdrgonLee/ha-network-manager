@@ -92,7 +92,7 @@ button:disabled { opacity: .55; cursor: wait; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .devices {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(44%, 9.25rem), 10.5rem));
+  grid-template-columns: repeat(auto-fill, minmax(min(44%, 9.25rem), 1fr));
   justify-content: start;
   gap: clamp(12px, 2vw, 20px);
   margin-top: 14px;
